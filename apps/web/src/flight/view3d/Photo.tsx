@@ -1,24 +1,29 @@
 import { useEffect, useRef } from "react";
 import { observe, type Aircraft } from "@jet-workshop/physics/flight";
 import { fuelLoad, type Design } from "../Hangar.tsx";
-import { SCENARIO } from "../scenario.ts";
+import { SCENARIO, toLandingRunway } from "../scenario.ts";
 import { paintReady } from "./aircraft/paint.ts";
 import { publish } from "./dev.ts";
+import { Hud, type HudHandle } from "./Hud.tsx";
 import { SHOTS, shotFrame } from "./photo.ts";
 import type { DepthMode, ToneCurve } from "./renderer.ts";
 import { createStage, type Stage } from "./stage.ts";
+import { symbols } from "./symbols.ts";
 import { runwayBoxes } from "./world/layout.ts";
 
 /**
- * One frame of a named shot, filling the window. Development only. When the
+ * One frame of a named shot, filling the window. Development only. A flight
+ * shot carries the page's readouts, drawn from the same state. When the
  * frame is on screen, the page says so (`data-scene="ready"` on the root
  * element), so a capture never fires on a blank page.
  */
 export function Photo({ name, build }: { name: string; build: (design: Design) => Aircraft | null }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const hudRef = useRef<HudHandle>(null);
+  const shot = SHOTS[name];
+  const readouts = shot !== undefined && !shot.hangar && typeof window !== "undefined" && !new URLSearchParams(window.location.search).has("bare");
   useEffect(() => {
     const canvas = canvasRef.current;
-    const shot = SHOTS[name];
     const params = new URLSearchParams(window.location.search);
     let stage: Stage | null = null;
     let cancelled = false;
@@ -51,14 +56,19 @@ export function Photo({ name, build }: { name: string; build: (design: Design) =
           ...(exposure > 0 ? { exposure } : {}),
           ...(look && look.length === 2 && look.every((x) => x > 0) ? { look: [look[0]!, look[1]!] as const } : {}),
         });
-        stage.resize(window.innerWidth, window.innerHeight, 1);
+        const [width, height] = [window.innerWidth, window.innerHeight];
+        stage.resize(width, height, 1);
         stage.setAircraft(aircraft);
         const layout = stage.layout();
         if (!layout) throw new Error("no layout");
-        const { frame, state } = shotFrame(shot, { aircraft, layout, runways: runwayBoxes(SCENARIO), params }, fuelLoad(shot.design, aircraft));
+        const { frame, state, camera } = shotFrame(shot, { aircraft, layout, runways: runwayBoxes(SCENARIO), params }, fuelLoad(shot.design, aircraft));
         stage.draw(frame);
         const o = state ? observe(state, aircraft) : null;
-        publish({ shot: name, info: stage.info, stats: stage.stats(), state: state && o ? { t: state.t, x: state.x, h: state.h, theta: state.theta, mach: o.mach, speed_m_s: o.speed_m_s, phase: state.phase } : null });
+        if (state && o && hudRef.current) {
+          const marks = symbols(stage.project, state, o, aircraft, state, layout.axisHeight_m, width, height, { camera: camera ?? "tower", forces: shot.forces === true });
+          hudRef.current.update({ obs: o, throttle: state.engineOutput.thrust_N > 0 ? 1 : 0, toRunway_m: toLandingRunway(state.x), width, height, ...marks });
+        }
+        publish({ shot: name, info: stage.info, stats: stage.stats(), state: state && o ? { t: state.t, x: state.x, h: state.h, theta: state.theta, mach: o.mach, speed_m_s: o.speed_m_s, phase: state.phase, outcome: state.outcome?.kind ?? null } : null });
         document.documentElement.dataset.scene = "ready";
       } catch (e) {
         fail(e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e));
@@ -69,6 +79,13 @@ export function Photo({ name, build }: { name: string; build: (design: Design) =
       stage?.dispose();
       delete document.documentElement.dataset.scene;
     };
-  }, [name, build]);
-  return <canvas ref={canvasRef} style={{ position: "fixed", inset: 0, width: "100vw", height: "100vh", display: "block" }} />;
+  }, [name, build, shot]);
+  return (
+    <div className="flight-page flight-photo" lang="es">
+      <div className="flight-scene3d">
+        <canvas ref={canvasRef} />
+        {readouts && <Hud ref={hudRef} lang="es" />}
+      </div>
+    </div>
+  );
 }

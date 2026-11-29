@@ -194,13 +194,15 @@ vec2 scrub(vec2 p, float cell, float period, float density) {
       vec3 r = hash3(mod(base + o, period));
       float there = step(r.z, density);
       vec2 c = o + 0.2 + 0.6 * r.xy;
-      float radius = 0.055 + 0.085 * fract(r.z * 37.0 + r.x);
+      float radius = 0.045 + 0.06 * fract(r.z * 37.0 + r.x);
       float d = length(f - c);
-      bush = max(bush, there * (1.0 - smoothstep(radius * 0.55, radius, d + 0.03 * sin(atan(f.y - c.y, f.x - c.x) * 5.0 + r.x * 40.0))));
-      vec2 s = f - c - away * radius * 1.25;
+      // A ragged clump, not a disc: its edge is broken by a little noise.
+      float ragged = 0.35 * radius * (hash(floor((f - c) * 46.0) + r.xy * 91.0) - 0.5);
+      bush = max(bush, there * (1.0 - smoothstep(radius * 0.45, radius, d + ragged)));
+      vec2 s = f - c - away * radius * 0.9;
       float along = dot(s, away);
       float across = dot(s, vec2(-away.y, away.x));
-      shade = max(shade, there * (1.0 - smoothstep(radius * 0.7, radius * 1.15, length(vec2(along * 0.7, across)))));
+      shade = max(shade, there * (1.0 - smoothstep(radius * 0.4, radius * 1.2, length(vec2(along * 0.75, across)))));
     }
   }
   return vec2(bush, shade);
@@ -303,10 +305,11 @@ void main() {
   vec3 soil = uDesert * (0.78 + 0.24 * patches) * mix(vec3(1.05, 1.0, 0.93), vec3(0.95, 1.0, 1.05), broad);
   // Dry washes: pale sand in winding lines that run down from the ranges and along the valley.
   float wind = pnoise(macro / 4096.0 + 3.0, 64.0) + 0.5 * pnoise(mid / 1024.0 + 1.7, 4.0);
-  float wash = 1.0 - smoothstep(0.0, 0.012 + 0.5 * px / 2600.0, abs(pnoise(vec2(macro.x / 9000.0 + 0.35 * wind, worldZ / 2600.0 + 0.6 * wind), 4096.0) - 0.5));
-  float rill = 1.0 - smoothstep(0.0, 0.022 + px / 480.0, abs(pnoise(vec2(mid.x / 700.0 + wind, mid.y / 240.0 + 2.0 * wind), 4096.0) - 0.5));
-  float sand = clamp(wash + 0.45 * rill, 0.0, 1.0) * uDetail;
-  soil = mix(soil, uDesert * vec3(1.2, 1.17, 1.1), 0.75 * sand);
+  // The main channels run along the valley, braided; side channels come down to them from the ranges.
+  float wash = 1.0 - smoothstep(0.0, 0.012 + px / 2200.0, abs(pnoise(vec2(macro.x / 30000.0 + 0.25 * wind, worldZ / 1400.0 + 0.9 * wind), 4096.0) - 0.5));
+  float rill = (1.0 - smoothstep(0.0, 0.02 + px / 1400.0, abs(pnoise(vec2(mid.x / 900.0 + wind, worldZ / 7000.0 + 2.0 * wind), 4096.0) - 0.5))) * smoothstep(1500.0, 8000.0, abs(worldZ));
+  float sand = clamp(wash + 0.6 * rill, 0.0, 1.0) * uDetail;
+  soil = mix(soil, uDesert * vec3(1.16, 1.14, 1.08), 0.6 * sand);
   density *= 1.0 - 0.85 * sand;
   float gravel = pnoise(fine * 16.0, 1024.0) * 0.6 + pnoise(fine * 4.0, 256.0) * 0.4;
   soil *= mix(1.0, 0.82 + 0.36 * gravel, uDetail * (1.0 - smoothstep(0.03, 0.2, px)));
@@ -418,7 +421,7 @@ void main() {
   shadeOnGround *= 1.0 - onRunway;
 
   // Light: the sun, less what the aircraft, the ranges and the scrub block; the sky; and the light the valley floor throws back.
-  float shadow = max(floor_ ? aircraftShadow(vPos) : 0.0, 0.6 * shadeOnGround);
+  float shadow = max(floor_ ? aircraftShadow(vPos) : 0.0, 0.45 * shadeOnGround);
   vec3 sunHere = ATM_SUN_E * atmSun(height);
   vec3 sun = sunHere * max(dot(normal, uSunDir), 0.0) * relief.g * (1.0 - shadow);
   vec3 bounce = ATM_GROUND * (ATM_SUN_E * atmSun(0.0) * uSunDir.y + uSkyE) * 0.5 * (1.0 - normal.y);

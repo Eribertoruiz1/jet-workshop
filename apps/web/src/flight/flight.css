@@ -859,3 +859,12 @@ body.flight-body {
 .flight-page .flight-hud-pause-buttons button {
   min-width: 11em;
 }
+
+/* Photo mode (development only): one frame, edge to edge. */
+.flight-page.flight-photo {
+  position: fixed;
+  inset: 0;
+  max-width: none;
+  padding: 0;
+  display: flex;
+}

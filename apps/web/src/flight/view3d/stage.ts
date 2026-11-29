@@ -304,7 +304,7 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
       ground.update(origin, eye, shadow);
       renderer.getDrawingBufferSize(bufferSize);
       trails.update(frame.effects?.dust ?? [], frame.effects?.contrail ?? [], frame.effects?.time_s ?? 0, origin, eye, bufferSize.y, frame.camera.fovDeg, SUN_ELEVATION, skyE, desert);
-      scene.environment = sky.update(frame.camera.position[1], frame.aircraft.position[1]);
+      scene.environment = sky.update(frame.camera.position, frame.aircraft.position[1]);
 
       camera.fov = frame.camera.fovDeg;
       camera.aspect = aspect;

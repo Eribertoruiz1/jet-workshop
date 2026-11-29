@@ -11,11 +11,21 @@
  * Below the horizon the shader draws the valley floor as it looks from far
  * away, so the world has no edge: where the terrain's mesh ends, the same
  * colour goes on.
+ *
+ * Clouds: a few high cirrus, as one thin layer at 12.5 km, anchored to the
+ * ground so the aircraft flies under them. The brief asks for scattered
+ * cumulus only if they reach its bar, and for high cirrus otherwise: cumulus
+ * are not drawn (a Ticket). The layer is seen from below only: it fades out
+ * as the aircraft climbs to it, and it throws no shadow.
  */
 
-import { BackSide, BufferAttribute, BufferGeometry, Mesh, PMREMGenerator, Scene, ShaderMaterial, SphereGeometry, Vector3, type Texture, type WebGLRenderTarget, type WebGLRenderer } from "three";
-import type { V3 } from "../pose.ts";
+import { BackSide, BufferAttribute, BufferGeometry, Mesh, PMREMGenerator, Scene, ShaderMaterial, SphereGeometry, Vector2, Vector3, type Texture, type WebGLRenderTarget, type WebGLRenderer } from "three";
+import { wrap, type V3 } from "../pose.ts";
 import { ATMOSPHERE_GLSL, SUN_RADIUS, skyIrradiance } from "./atmosphere.ts";
+
+/** Height of the cirrus layer, m, and the distance after which its pattern repeats. */
+export const CIRRUS_HEIGHT_M = 12500;
+export const CLOUD_PERIOD_M = 262144;
 
 const SCREEN_VERTEX = /* glsl */ `
 varying vec3 vDir;
@@ -45,23 +55,33 @@ uniform float uSunDisc;  // 1 draws the sun's disc
 ${ATMOSPHERE_GLSL}
 const float SUN_RADIUS = ${SUN_RADIUS};
 
+uniform vec2 uEye;       // the eye over the ground, modulo the clouds' period, m
+const float CIRRUS_H = ${CIRRUS_HEIGHT_M}.0;
+
 float hash(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);
   q += dot(q, q.yzx + 33.33);
   return fract((q.x + q.y) * q.z);
 }
-float noise(vec2 p) {
+// Value noise that repeats every so many cells, so the clouds do not jump when the eye's place wraps.
+float pnoise(vec2 p, float period) {
   vec2 i = floor(p);
   vec2 f = fract(p);
   vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+  vec2 a = mod(i, period);
+  vec2 b = mod(i + 1.0, period);
+  return mix(mix(hash(a), hash(vec2(b.x, a.y)), u.x), mix(hash(vec2(a.x, b.y)), hash(b), u.x), u.y);
 }
-float fbm(vec2 p) {
+// Five octaves, the first on cells of a given size in metres (stretched four to one along the route).
+float wisps(vec2 p, float cell, float seed) {
   float a = 0.5;
   float s = 0.0;
+  float period = ${CLOUD_PERIOD_M}.0 / cell;
+  vec2 q = p / vec2(cell, cell * 0.25);
   for (int i = 0; i < 5; i++) {
-    s += a * noise(p);
-    p = p * 2.03 + vec2(17.3, 9.1);
+    s += a * pnoise(q + seed, period);
+    q *= 2.0;
+    period *= 2.0;
     a *= 0.5;
   }
   return s;
@@ -79,6 +99,20 @@ void main() {
     float c = dot(v, uSunDir);
     float disc = smoothstep(cos(SUN_RADIUS * 1.06), cos(SUN_RADIUS * 0.94), c);
     light += uSunDisc * disc * through * ATM_SUN_E / 6.79e-5;
+    // High cirrus, seen from below.
+    float under = CIRRUS_H - h0;
+    if (under > 0.0 && v.y > 0.006) {
+      float tc = under / v.y;
+      vec2 at = uEye + v.xz * tc;
+      float streaks = wisps(at + 9000.0 * wisps(at, 32768.0, 3.0), 16384.0, 11.0);
+      float patches = pnoise(at / 65536.0 + 5.0, 4.0);
+      float cover = smoothstep(0.55, 0.82, streaks) * smoothstep(0.5, 0.72, patches) * smoothstep(0.0, 1500.0, under);
+      vec2 col = atmColumn(h0, v.y, tc);
+      vec3 reaches = exp(-(ATM_BETA_R * col.x + ATM_BETA_ME * col.y));
+      vec3 ice = ATM_SUN_E * atmSun(CIRRUS_H) * 0.085 + ATM_MULTIPLE * 2.5;
+      float a = 0.6 * cover * dot(reaches, vec3(0.3333));
+      light = mix(light, light * 0.5 + ice * reaches, a);
+    }
   }
   gl_FragColor = vec4(min(light, vec3(6.0e4)), 1.0);
 }
@@ -89,8 +123,8 @@ export interface Sky {
   readonly background: Mesh;
   /** The environment map for the height last asked for, or null before the first update. */
   environment(): Texture | null;
-  /** Sets the eye's height for the background, and remakes the environment map when the aircraft's height has changed enough. */
-  update(eyeHeight_m: number, aircraftHeight_m: number): Texture | null;
+  /** Sets the eye (world metres) for the background, and remakes the environment map when the aircraft's height has changed enough. */
+  update(eye: V3, aircraftHeight_m: number): Texture | null;
   dispose(): void;
 }
 
@@ -103,6 +137,7 @@ export function createSky(renderer: WebGLRenderer, sun: V3): Sky {
     uSunDir: { value: new Vector3(sun[0], sun[1], sun[2]) },
     uSkyE: { value: new Vector3(skyE[0], skyE[1], skyE[2]) },
     uHeight: { value: 2 },
+    uEye: { value: new Vector2() },
     uSunDisc: { value: disc },
   });
   const screenMaterial = new ShaderMaterial({ vertexShader: SCREEN_VERTEX, fragmentShader: FRAGMENT, uniforms: uniforms(1), depthTest: false, depthWrite: false });
@@ -123,8 +158,9 @@ export function createSky(renderer: WebGLRenderer, sun: V3): Sky {
   return {
     background,
     environment: () => target?.texture ?? null,
-    update(eyeHeight_m, aircraftHeight_m) {
-      screenMaterial.uniforms.uHeight!.value = Math.max(eyeHeight_m, 1);
+    update(eye, aircraftHeight_m) {
+      screenMaterial.uniforms.uHeight!.value = Math.max(eye[1], 1);
+      for (const m of [screenMaterial, domeMaterial]) (m.uniforms.uEye!.value as Vector2).set(wrap(eye[0], CLOUD_PERIOD_M), wrap(eye[2], CLOUD_PERIOD_M));
       const now = Math.round(Math.max(aircraftHeight_m, 0) / ENVIRONMENT_BAND_M);
       if (now !== band) {
         band = now;

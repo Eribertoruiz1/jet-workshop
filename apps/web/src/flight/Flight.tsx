@@ -7,12 +7,12 @@ import { toLandingRunway } from "./scenario.ts";
 import { VIEW_DIMENSIONS, t, type Lang, type StringKey } from "./strings.ts";
 import { lookAhead, type Look } from "./view3d/camera.ts";
 import { DEV, publish } from "./view3d/dev.ts";
-import { fovFor, forceArrow, machConeAngle, machConeLines, shakeAmplitude, shakeOffset } from "./view3d/effects.ts";
-import { Hud, type ArrowPx, type HudFrame, type HudHandle, type Px } from "./view3d/Hud.tsx";
-import { blend, directionAt, poseOf, type V3 } from "./view3d/pose.ts";
+import { fovFor, shakeAmplitude, shakeOffset } from "./view3d/effects.ts";
+import { Hud, type HudHandle } from "./view3d/Hud.tsx";
+import { blend } from "./view3d/pose.ts";
 import { SceneSlot } from "./view3d/SceneSlot.tsx";
 import type { FlightScript } from "./view3d/scripts.ts";
-import type { Stage } from "./view3d/stage.ts";
+import { symbols } from "./view3d/symbols.ts";
 import type { SceneState } from "./view3d/useStage.ts";
 import { flightCamera, flightFrame, viewBlend, viewStart, viewStep, type CameraKind } from "./view3d/view.ts";
 import { runwayBoxes } from "./view3d/world/layout.ts";
@@ -33,8 +33,6 @@ export const HELP_S = 8;
 export const WIDE_PX = 700;
 /** Looking around with the right button: degrees per pixel, and the time the view takes to come back, s. */
 const LOOK = { yawPerPx: 0.28, pitchPerPx: 0.2, back_s: 0.22 } as const;
-/** A weight is drawn this long, in body lengths, in the forces layer. */
-const FORCE_UNIT_L = 0.55;
 
 const EVIDENCE_KEY: Record<FlightEvidence, StringKey> = { validated: "validated", estimated: "estimated", "no-data": "noData" };
 const DEG = Math.PI / 180;
@@ -67,56 +65,6 @@ interface Toggles {
   camera: CameraKind;
   forces: boolean;
   model: boolean;
-}
-
-/** The symbols of the readouts for a frame: where the model's directions and forces fall on the picture. */
-function symbols(stage: Stage, s: FlightState, o: Observation, aircraft: Aircraft, drawn: { x: number; h: number; theta: number }, axisHeight: number, width: number, height: number, toggles: Toggles): Pick<HudFrame, "horizon" | "marker" | "forces"> {
-  const px = (w: V3): Px | null => {
-    const p = stage.project(w);
-    return p.front ? { x: p.x * width, y: p.y * height } : null;
-  };
-  const centre: V3 = [drawn.x, drawn.h + axisHeight, 0];
-  const far = 1e6;
-  const along = (elevation: number): V3 => {
-    const d = directionAt(elevation);
-    return [centre[0] + d[0] * far, centre[1] + d[1] * far, centre[2] + d[2] * far];
-  };
-  const inView = (p: Px | null): Px | null => (p && p.x > -50 && p.x < width + 50 && p.y > -50 && p.y < height + 50 ? p : null);
-  const chase = toggles.camera === "chase";
-  const horizon = chase ? inView(px(along(0))) : null;
-  const marker = chase && s.phase === "air" ? inView(px(along(o.gamma))) : null;
-  let forces: HudFrame["forces"] = null;
-  if (toggles.forces) {
-    const from = px(centre);
-    const unit = FORCE_UNIT_L * aircraft.bodyLength_m;
-    const arrow = (f: readonly [number, number]): ArrowPx | null => {
-      const a = forceArrow(f, o.weight_N, unit);
-      const to = px([centre[0] + a[0], centre[1] + a[1], centre[2] + a[2]]);
-      return from && to ? { from, to } : null;
-    };
-    const v = o.vectors;
-    const [lift, drag, thrust, weight, sum] = [arrow(v.lift), arrow(v.drag), arrow(v.thrust), arrow(v.weight), arrow(v.resultant)];
-    if (lift && drag && thrust && weight && sum) {
-      const cone: Px[][] = [];
-      const mu = machConeAngle(o.mach);
-      if (mu !== null) {
-        const pose = poseOf(drawn);
-        const nose: V3 = [centre[0] + pose.forward[0] * 0.7 * aircraft.bodyLength_m, centre[1] + pose.forward[1] * 0.7 * aircraft.bodyLength_m, 0];
-        const lines = machConeLines(nose, directionAt(o.gamma), mu, 2.6 * aircraft.bodyLength_m, 12);
-        const apex = px(nose);
-        const ring = lines.ring.map(px);
-        if (apex && ring.every((p) => p !== null)) {
-          cone.push(ring as Px[]);
-          for (const r of lines.rays) {
-            const end = px(r);
-            if (end) cone.push([apex, end]);
-          }
-        }
-      }
-      forces = { lift, drag, thrust, weight, sum, cone };
-    }
-  }
-  return { horizon, marker, forces };
 }
 
 export function Flight({
@@ -255,6 +203,7 @@ export function Flight({
     // The flight does not start while the scene is being prepared.
     if (preparing) return;
     let raf = 0;
+    const frameTimes: number[] = [];
     const pal = palette();
     const frame = (now: number): void => {
       const s = sim.current;
@@ -311,8 +260,12 @@ export function Flight({
         const clock = s.cur.t + (s.endedAt !== null ? (now - s.endedAt) / 1000 : s.acc);
         stage.draw(flightFrame(drawn, camera, tg.model, view, clock));
         const { w, h } = sceneSize.current;
-        hudRef.current?.update({ obs: o, throttle: input.current.throttle, toRunway_m: toLandingRunway(s.cur.x), width: w, height: h, ...symbols(stage, s.cur, o, aircraft, drawn, layout.axisHeight_m, w, h, tg) });
-        if (DEV) publish({ frame: { now, steps: s.steps, stats: stage.stats() } });
+        hudRef.current?.update({ obs: o, throttle: input.current.throttle, toRunway_m: toLandingRunway(s.cur.x), width: w, height: h, ...symbols(stage.project, s.cur, o, aircraft, drawn, layout.axisHeight_m, w, h, tg) });
+        if (DEV) {
+          // For the capture script: what the last frame cost, and the time between frames of a scripted flight.
+          if (script && elapsed > 0 && frameTimes.length < 20000) frameTimes.push(Math.round(elapsed * 1e5) / 100);
+          publish({ frame: { now, steps: s.steps, stats: stage.stats() }, frameTimes });
+        }
       } else {
         const ctx = canvasRef.current?.getContext("2d");
         if (ctx) {

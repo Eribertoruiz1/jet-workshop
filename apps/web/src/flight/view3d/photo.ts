@@ -35,6 +35,8 @@ export interface Shot {
   /** A hangar shot: the aircraft on the apron, turned and seen from an elevation. */
   readonly hangar?: { readonly yawDeg: number; readonly elevationDeg?: number };
   readonly modelLayer?: boolean;
+  /** The forces layer of the readouts */
+  readonly forces?: boolean;
   /** Seconds after the instant, with the model standing still: the held picture after a flight has ended. */
   readonly after_s?: number;
   /** Draws the stand-in probes of the risk test. */
@@ -83,7 +85,7 @@ export const SHOTS: Record<string, Shot> = {
   "flight-tower": { design: CROSSING.design, script: CROSSING, time_s: 31, camera: "tower" },
   // The gate-1 aircraft: the cruise at 10 km and the pass through Mach 1.
   "flight-cruise": { design: CRUISE.design, script: CRUISE, time_s: 240, camera: "chase" },
-  "flight-mach1": { design: GATE1.design, script: GATE1, time_s: 57.5, camera: threeQuarter },
+  "flight-mach1": { design: GATE1.design, script: GATE1, time_s: 59, camera: fixed([-0.4, 0.5, -3.4], [0.1, 0.1, 0], 46), forces: true },
   // A flight that ends on the ground beyond the runway.
   "flight-failure": { design: DIVE.design, script: DIVE, time_s: 60, after_s: 0.9, camera: threeQuarter },
   "flight-dust": { design: CROSSING.design, script: CROSSING, time_s: 17, camera: threeQuarter },
@@ -111,10 +113,11 @@ export function fly(ac: Aircraft, fuel_kg: number, script: FlightScript | undefi
 }
 
 /** The frame of a shot. */
-export function shotFrame(shot: Shot, ctx: ShotContext, fuel_kg: number): { frame: SceneFrame; state: FlightState | null } {
-  if (shot.hangar) return { frame: hangarFrame(ctx.layout, shot.hangar.yawDeg, shot.hangar.elevationDeg ?? HANGAR.elevationDeg, shot.modelLayer === true), state: null };
-  const flown = fly(ctx.aircraft, fuel_kg, shot.script, shot.time_s ?? 0);
+export function shotFrame(shot: Shot, ctx: ShotContext, fuel_kg: number): { frame: SceneFrame; state: FlightState | null; camera: CameraKind | null } {
+  if (shot.hangar) return { frame: hangarFrame(ctx.layout, shot.hangar.yawDeg, shot.hangar.elevationDeg ?? HANGAR.elevationDeg, shot.modelLayer === true), state: null, camera: null };
+  // `t` in the address moves the instant: the motion strips are the same shot at five times.
+  const flown = fly(ctx.aircraft, fuel_kg, shot.script, num(ctx.params, "t", shot.time_s ?? 0));
   const state = shot.place ? shot.place(flown.state, ctx.params) : flown.state;
   const camera = typeof shot.camera === "function" ? shot.camera(ctx, state) : flightCamera(state, flown.view, ctx.layout, ctx.runways, { camera: shot.camera ?? "chase" });
-  return { frame: flightFrame(state, camera, shot.modelLayer === true, flown.view, state.t + (shot.after_s ?? 0)), state };
+  return { frame: flightFrame(state, camera, shot.modelLayer === true, flown.view, state.t + (shot.after_s ?? 0)), state, camera: typeof shot.camera === "function" ? null : (shot.camera ?? "chase") };
 }

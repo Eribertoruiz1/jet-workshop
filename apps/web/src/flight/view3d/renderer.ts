@@ -97,14 +97,19 @@ export interface Gfx {
 }
 
 /** True if this browser can create a WebGL 2 context. */
+let probed: boolean | null = null;
+
 export function webgl2Available(): boolean {
+  probed ??= probe();
+  return probed;
+}
+
+function probe(): boolean {
   if (typeof document === "undefined") return false;
   try {
     const probe = document.createElement("canvas");
     const gl = probe.getContext("webgl2");
-    const ok = gl !== null;
-    gl?.getExtension("WEBGL_lose_context")?.loseContext();
-    return ok;
+    return gl !== null;
   } catch {
     return false;
   }

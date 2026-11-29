@@ -12,7 +12,8 @@
     "lint": "oxlint --deny-warnings packages apps",
     "validate": "tsx packages/validation/src/cli.ts",
     "dev": "pnpm --filter @jet-workshop/web dev",
-    "check:browser": "node apps/web/scripts/audit.mjs"
+    "check:browser": "node apps/web/scripts/audit.mjs",
+    "check:flight3d": "node apps/web/scripts/flight-captures.mjs"
   },
   "devDependencies": {
     "@types/node": "26.6.6",
