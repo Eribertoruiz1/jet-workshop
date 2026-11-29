@@ -35,6 +35,8 @@ export interface Shot {
   /** A hangar shot: the aircraft on the apron, turned and seen from an elevation. */
   readonly hangar?: { readonly yawDeg: number; readonly elevationDeg?: number };
   readonly modelLayer?: boolean;
+  /** Seconds after the instant, with the model standing still: the held picture after a flight has ended. */
+  readonly after_s?: number;
   /** Draws the stand-in probes of the risk test. */
   readonly probes?: boolean;
 }
@@ -83,8 +85,11 @@ export const SHOTS: Record<string, Shot> = {
   "flight-cruise": { design: CRUISE.design, script: CRUISE, time_s: 240, camera: "chase" },
   "flight-mach1": { design: GATE1.design, script: GATE1, time_s: 57.5, camera: threeQuarter },
   // A flight that ends on the ground beyond the runway.
-  "flight-failure": { design: DIVE.design, script: DIVE, time_s: 56.6, camera: "chase" },
+  "flight-failure": { design: DIVE.design, script: DIVE, time_s: 60, after_s: 0.9, camera: threeQuarter },
+  "flight-dust": { design: CROSSING.design, script: CROSSING, time_s: 17, camera: threeQuarter },
+  "flight-contrail": { design: CRUISE.design, script: CRUISE, time_s: 200, camera: fixed([3.5, 0.9, -4.5], [-3, 0, 0], 50) },
 
+  "debug-side": { design: GATE1.design, place: (s, p) => ({ ...s, phase: "air", x: num(p, "x", 30000), h: num(p, "h", 10000), vx: 250 }), camera: fixed([0, 0.5, -3], [0, -0.6, 30], 60) },
   // Risk test: the same views as with the box, kept to check the floating origin and the depth buffer.
   "risk-far": { design: GATE1.design, place: (s, p) => ({ ...s, x: num(p, "x", 60100) + num(p, "dx", 0) }), camera: lowAlong, probes: true },
   "risk-low": { design: GATE1.design, place: (s, p) => ({ ...s, x: num(p, "x", 150) }), camera: lowAlong, probes: true },
@@ -100,7 +105,7 @@ export function fly(ac: Aircraft, fuel_kg: number, script: FlightScript | undefi
   const steps = Math.round(time_s / DT);
   for (let i = 0; i < steps && !state.outcome; i++) {
     state = step(state, script.controls(i, state, ac), ac, DT);
-    view = viewStep(view, state, DT);
+    view = viewStep(view, state, ac, DT);
   }
   return { state, view };
 }
@@ -111,5 +116,5 @@ export function shotFrame(shot: Shot, ctx: ShotContext, fuel_kg: number): { fram
   const flown = fly(ctx.aircraft, fuel_kg, shot.script, shot.time_s ?? 0);
   const state = shot.place ? shot.place(flown.state, ctx.params) : flown.state;
   const camera = typeof shot.camera === "function" ? shot.camera(ctx, state) : flightCamera(state, flown.view, ctx.layout, ctx.runways, { camera: shot.camera ?? "chase" });
-  return { frame: flightFrame(state, camera, shot.modelLayer === true), state };
+  return { frame: flightFrame(state, camera, shot.modelLayer === true, flown.view, state.t + (shot.after_s ?? 0)), state };
 }

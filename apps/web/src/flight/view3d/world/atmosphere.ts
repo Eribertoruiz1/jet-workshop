@@ -108,7 +108,8 @@ vec3 atmScatter(float h0, vec3 v, float tEnd, const int steps, out vec3 through)
     float t = tEnd * k * k;
     vec2 col = atmColumn(h0, mu, t);
     vec3 now = exp(-(ATM_BETA_R * col.x + ATM_BETA_ME * col.y));
-    float h = max(h0 + mu * (tBefore + 0.35 * (t - tBefore)), 0.0);
+    // The source is taken where most of this stretch's air is: towards its lower end.
+    float h = max(h0 + mu * mix(tBefore, t, mu < 0.0 ? 0.72 : 0.28), 0.0);
     float dR = exp(-h / ATM_H_R);
     float dM = exp(-h / ATM_H_M);
     vec3 sR = ATM_BETA_R * dR;
@@ -173,7 +174,7 @@ export function scatter(height_m: number, view: V3, sun: V3, length_m: number, s
     const k = i / steps;
     const t = length_m * k * k;
     const now = transmittance(height_m, mu, t);
-    const h = Math.max(height_m + mu * (tBefore + 0.35 * (t - tBefore)), 0);
+    const h = Math.max(height_m + mu * (tBefore + (mu < 0 ? 0.72 : 0.28) * (t - tBefore)), 0);
     const dR = Math.exp(-h / SCALE_HEIGHT_RAYLEIGH_M);
     const dM = Math.exp(-h / SCALE_HEIGHT_MIE_M);
     const sun_h = sunlight(h, elevation);

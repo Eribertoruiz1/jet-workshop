@@ -426,7 +426,7 @@ void main() {
 
   // The air between the eye and the ground.
   vec3 through;
-  vec3 air = atmScatter(max(uCamera.y + uOriginY, 1.0), toFrag / max(dist, 1e-3), dist, 6, through);
+  vec3 air = atmScatter(max(uCamera.y + uOriginY, 1.0), toFrag / max(dist, 1e-3), dist, 10, through);
   gl_FragColor = vec4(colour * through + air, 1.0);
 }
 `;

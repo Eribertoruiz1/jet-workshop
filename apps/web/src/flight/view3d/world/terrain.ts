@@ -166,7 +166,8 @@ export function bakeTerrain(sun: V3, cell_m: number = TERRAIN_CELL_M): TerrainBa
       if (h > highest) highest = h;
     }
   }
-  const at = (i: number, j: number): number => (j < 0 || j >= nz ? 0 : height[j * nx + wrapInt(i, nx)]!);
+  // Beyond the bake the ground goes on level at the height of its last row, which is how the GPU reads it too.
+  const at = (i: number, j: number): number => height[Math.min(nz - 1, Math.max(0, j)) * nx + wrapInt(i, nx)]!;
   const sample = (fi: number, fj: number): number => {
     const i0 = Math.floor(fi);
     const j0 = Math.floor(fj);

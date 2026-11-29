@@ -279,7 +279,7 @@ export function Flight({
           s.prev = s.cur;
           s.cur = step(s.cur, c, aircraft, DT);
           s.viewPrev = s.viewCur;
-          s.viewCur = viewStep(s.viewCur, s.cur, DT);
+          s.viewCur = viewStep(s.viewCur, s.cur, aircraft, DT);
           s.acc -= DT;
           s.steps++;
           if (script && s.steps % 120 === 0) {
@@ -305,8 +305,11 @@ export function Flight({
         const looking: Look = lk.yaw === 0 && lk.pitch === 0 ? lookAhead : { yaw: lk.yaw, pitch: lk.pitch };
         const tg = togglesRef.current;
         const shake = pausedRef.current ? 0 : shakeAmplitude({ onGround: s.cur.phase === "ground", groundSpeed_m_s: o.speed_m_s, nearStall: o.warnings.nearStall, loadFactor: o.loadFactor });
-        const camera = flightCamera(drawn, viewBlend(s.viewPrev, s.viewCur, a), layout, runways, { camera: tg.camera, look: looking, fovDeg: fovFor(o.speed_m_s), shake: shakeOffset(shake, s.cur.t + s.acc) });
-        stage.draw(flightFrame(drawn, camera, tg.model));
+        const view = viewBlend(s.viewPrev, s.viewCur, a);
+        const camera = flightCamera(drawn, view, layout, runways, { camera: tg.camera, look: looking, fovDeg: fovFor(o.speed_m_s), shake: shakeOffset(shake, s.cur.t + s.acc) });
+        // After the end the model's clock stands still; the dust it left goes on settling in the held picture.
+        const clock = s.cur.t + (s.endedAt !== null ? (now - s.endedAt) / 1000 : s.acc);
+        stage.draw(flightFrame(drawn, camera, tg.model, view, clock));
         const { w, h } = sceneSize.current;
         hudRef.current?.update({ obs: o, throttle: input.current.throttle, toRunway_m: toLandingRunway(s.cur.x), width: w, height: h, ...symbols(stage, s.cur, o, aircraft, drawn, layout.axisHeight_m, w, h, tg) });
         if (DEV) publish({ frame: { now, steps: s.steps, stats: stage.stats() } });

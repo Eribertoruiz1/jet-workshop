@@ -25,6 +25,7 @@ import {
   RGBAFormat,
   Scene,
   UnsignedByteType,
+  Vector2,
   Vector3,
   WebGLRenderTarget,
 } from "three";
@@ -36,10 +37,11 @@ import type { AircraftLayout } from "./aircraft/parts.ts";
 import type { CameraPose } from "./camera.ts";
 import { floatingOrigin, toRender, type Quat, type V3 } from "./pose.ts";
 import { createGfx, type DepthMode, type FrameStats, type Gfx, type GfxInfo, type ToneCurve } from "./renderer.ts";
-import { sunlight } from "./world/atmosphere.ts";
+import { skyIrradiance, sunlight } from "./world/atmosphere.ts";
 import { SHADOW_MASK_SIZE, createGround, type Ground, type GroundShadow } from "./world/ground.ts";
 import { runwayBoxes } from "./world/layout.ts";
 import { createSky, type Sky } from "./world/sky.ts";
+import { createTrails, type Puff, type TrailPoint, type Trails } from "./world/trails.ts";
 
 const DEG = Math.PI / 180;
 
@@ -78,6 +80,8 @@ export interface SceneFrame {
   readonly crew: boolean;
   /** The "what the model computes" layer */
   readonly modelLayer: boolean;
+  /** What the flight has left in the air, at a time of the flight: dust and contrail (drawing driven by the model) */
+  readonly effects?: { readonly time_s: number; readonly dust: readonly Puff[]; readonly contrail: readonly TrailPoint[] };
 }
 
 export interface StageOptions {
@@ -124,6 +128,13 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
   const runways = runwayBoxes(scenario);
   const ground: Ground = createGround(runways, SCENE_COLOURS, sun, { plain: options.plain === true });
   scene.add(ground.object);
+
+  const trails: Trails = createTrails();
+  scene.add(trails.dust, trails.contrail);
+  const skyE = skyIrradiance(0, sun);
+  const desertColour = new Color(SCENE_COLOURS.desert);
+  const desert: V3 = [desertColour.r, desertColour.g, desertColour.b];
+  const bufferSize = new Vector2();
 
   // The sun: the scene's one light. It follows the aircraft, and its shadow map covers the aircraft only (the aircraft's shadow on itself).
   const light = new DirectionalLight(0xffffff, 1);
@@ -291,6 +302,8 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
       }
 
       ground.update(origin, eye, shadow);
+      renderer.getDrawingBufferSize(bufferSize);
+      trails.update(frame.effects?.dust ?? [], frame.effects?.contrail ?? [], frame.effects?.time_s ?? 0, origin, eye, bufferSize.y, frame.camera.fovDeg, SUN_ELEVATION, skyE, desert);
       scene.environment = sky.update(frame.camera.position[1], frame.aircraft.position[1]);
 
       camera.fov = frame.camera.fovDeg;
@@ -315,6 +328,7 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
       disposeAircraftMaterials(materials);
       paint.dispose();
       ground.dispose();
+      trails.dispose();
       sky.dispose();
       mask.dispose();
       light.shadow.map?.dispose();
