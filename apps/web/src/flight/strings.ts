@@ -10,6 +10,13 @@
 
 export type Lang = "es" | "en";
 
+/**
+ * The number of dimensions of the new view, for the strings that name it
+ * ("Vista {n}D"): the tables hold no digit, so this one comes from the code
+ * like every other figure.
+ */
+export const VIEW_DIMENSIONS = 3;
+
 const es = {
   title: "Primer vuelo",
   back: "Volver al taller",
@@ -102,6 +109,29 @@ const es = {
   again: "Repetir",
   toHangar: "Volver al hangar",
   dataError: "No se pudieron leer los datos de la NACA: {error}",
+
+  // The 3D view (brief 008). {n} is the number of dimensions of the view: no figure is written inside a string.
+  dragHint: "Arrastra para girar el avión",
+  modelLayer: "Qué calcula el modelo",
+  modelLegend: "Sólido: lo que el modelo calcula. Translúcido: dibujo, sin efecto en el vuelo.",
+  rangeNote: "El campo de pruebas es inventado. Su suelo es llano, como en el modelo.",
+  loading: "Preparando el campo de pruebas",
+  hangarSceneLabel: "El avión en la plataforma del campo de pruebas: {length} m de largo, {span} m de envergadura.",
+  scene3dLabel: "Vuelo en {n}D: el avión sobre el campo de pruebas.",
+  cameraChase: "Cámara de persecución",
+  cameraTower: "Cámara de torre",
+  forcesLayer: "Fuerzas",
+  sideView: "Vista de perfil",
+  view3d: "Vista {n}D",
+  noWebgl: "Este navegador no puede mostrar la vista {n}D. Se muestra la vista de perfil.",
+  pauseNote: "Las estelas, el polvo y el movimiento de la cámara son dibujo guiado por el modelo.",
+  keyCamera: "Cámara",
+  keyModel: "Modelo",
+  keySide: "Perfil",
+  keyHelp: "Ayuda",
+  keysLabel: "Teclas",
+  speedKmh: "{v} km/h",
+  throttleValue: "{p} %",
 } as const;
 
 export type StringKey = keyof typeof es;
@@ -198,6 +228,28 @@ const en: Record<StringKey, string> = {
   again: "Fly again",
   toHangar: "Back to the hangar",
   dataError: "The NACA data could not be read: {error}",
+
+  dragHint: "Drag to turn the aircraft",
+  modelLayer: "What the model computes",
+  modelLegend: "Solid: what the model computes. Translucent: drawing, with no effect on the flight.",
+  rangeNote: "The test range is invented. Its ground is flat, as in the model.",
+  loading: "Preparing the test range",
+  hangarSceneLabel: "The aircraft on the apron of the test range: {length} m long, {span} m span.",
+  scene3dLabel: "Flight in {n}D: the aircraft over the test range.",
+  cameraChase: "Chase camera",
+  cameraTower: "Tower camera",
+  forcesLayer: "Forces",
+  sideView: "Side view",
+  view3d: "{n}D view",
+  noWebgl: "This browser cannot show the {n}D view. Showing the side view.",
+  pauseNote: "Contrails, dust and camera motion are drawing driven by the model.",
+  keyCamera: "Camera",
+  keyModel: "Model",
+  keySide: "Side view",
+  keyHelp: "Help",
+  keysLabel: "Keys",
+  speedKmh: "{v} km/h",
+  throttleValue: "{p} %",
 };
 
 export const STRINGS: Record<Lang, Record<StringKey, string>> = { es, en };

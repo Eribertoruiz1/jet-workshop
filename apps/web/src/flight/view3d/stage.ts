@@ -100,6 +100,8 @@ export interface Stage {
   /** The aircraft's measures for cameras, or null before the first aircraft. */
   layout(): AircraftLayout | null;
   draw(frame: SceneFrame): void;
+  /** Where a world point fell in the last frame drawn: fractions of the picture's width and height from its top left, and whether it is in front of the camera. */
+  project(world: V3): { x: number; y: number; front: boolean };
   stats(): FrameStats;
   dispose(): void;
 }
@@ -194,10 +196,13 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
   const craft = new Group();
   scene.add(craft);
   let model: AircraftModel | null = null;
+  let built: { wingId: string; area: number } | null = null;
 
   const lookAt = new Vector3();
   const centre = new Vector3();
   const attitude = new Quaternion();
+  const projected = new Vector3();
+  let lastOrigin: V3 = [0, 0, 0];
   let aspect = 16 / 9;
 
   return {
@@ -207,6 +212,9 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
       aspect = width / Math.max(1, height);
     },
     setAircraft(ac) {
+      // The shape depends on the wing and on its size only: a change of engine or fuel builds nothing.
+      if (built && built.wingId === ac.wingId && built.area === ac.wingArea_m2) return;
+      built = { wingId: ac.wingId, area: ac.wingArea_m2 };
       if (model) {
         craft.remove(model.object);
         model.dispose();
@@ -217,6 +225,7 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
     layout: () => model?.layout ?? null,
     draw(frame) {
       const origin = floatingOrigin(frame.aircraft.position);
+      lastOrigin = origin;
       const at = toRender(frame.aircraft.position, origin);
       const q = frame.aircraft.quaternion;
       attitude.set(q[0], q[1], q[2], q[3]);
@@ -292,6 +301,13 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
       camera.lookAt(lookAt);
       camera.updateProjectionMatrix();
       gfx.draw(scene, camera);
+    },
+    project(world) {
+      const r = toRender(world, lastOrigin);
+      projected.set(r[0], r[1], r[2]).applyMatrix4(camera.matrixWorldInverse);
+      const front = projected.z < 0;
+      projected.applyMatrix4(camera.projectionMatrix);
+      return { x: (projected.x + 1) / 2, y: (1 - projected.y) / 2, front };
     },
     stats: () => gfx.stats(),
     dispose() {

@@ -4,14 +4,17 @@ import { drawScene, type Palette } from "./draw.ts";
 import * as fmt from "./format.ts";
 import { profile } from "./profile.ts";
 import { toLandingRunway } from "./scenario.ts";
-import { t, type Lang, type StringKey } from "./strings.ts";
-import { publish } from "./view3d/dev.ts";
-import { blend } from "./view3d/pose.ts";
-import { webgl2Available } from "./view3d/renderer.ts";
+import { VIEW_DIMENSIONS, t, type Lang, type StringKey } from "./strings.ts";
+import { lookAhead, type Look } from "./view3d/camera.ts";
+import { DEV, publish } from "./view3d/dev.ts";
+import { fovFor, forceArrow, machConeAngle, machConeLines, shakeAmplitude, shakeOffset } from "./view3d/effects.ts";
+import { Hud, type ArrowPx, type HudFrame, type HudHandle, type Px } from "./view3d/Hud.tsx";
+import { blend, directionAt, poseOf, type V3 } from "./view3d/pose.ts";
+import { SceneSlot } from "./view3d/SceneSlot.tsx";
 import type { FlightScript } from "./view3d/scripts.ts";
-import { paintReady } from "./view3d/aircraft/paint.ts";
-import { createStage, type Stage } from "./view3d/stage.ts";
-import { flightCamera, flightFrame, viewBlend, viewStart, viewStep } from "./view3d/view.ts";
+import type { Stage } from "./view3d/stage.ts";
+import type { SceneState } from "./view3d/useStage.ts";
+import { flightCamera, flightFrame, viewBlend, viewStart, viewStep, type CameraKind } from "./view3d/view.ts";
 import { runwayBoxes } from "./view3d/world/layout.ts";
 
 /** Longest real time integrated in one frame, s; longer frames run the flight slower instead of jumping. */
@@ -22,8 +25,19 @@ export const PAUSE_GAP_S = 0.5;
 const KEY_THROTTLE_RATE = 0.5;
 /** Stick from the arrow keys, as a fraction of the pitch-rate limit; with Shift, full stick. */
 const KEY_PITCH = 0.4;
+/** The 3D view holds the last picture of a flight this long before the report, s: a failure, or a landing. The model has already stopped. */
+export const END_HOLD_S = { failure: 2, landed: 1.2 } as const;
+/** The key help leaves the screen after this long, s. */
+export const HELP_S = 8;
+/** Narrower than this, the page opens in the side view, which has the touch controls. */
+export const WIDE_PX = 700;
+/** Looking around with the right button: degrees per pixel, and the time the view takes to come back, s. */
+const LOOK = { yawPerPx: 0.28, pitchPerPx: 0.2, back_s: 0.22 } as const;
+/** A weight is drawn this long, in body lengths, in the forces layer. */
+const FORCE_UNIT_L = 0.55;
 
 const EVIDENCE_KEY: Record<FlightEvidence, StringKey> = { validated: "validated", estimated: "estimated", "no-data": "noData" };
+const DEG = Math.PI / 180;
 
 function cssVar(name: string, fallback: string): string {
   if (typeof document === "undefined") return fallback;
@@ -47,27 +61,111 @@ export function stickCurve(d: number): number {
   return Math.sign(c) * c * c;
 }
 
-export function Flight({ lang, aircraft, start, onEnd, onHangar, script }: { lang: Lang; aircraft: Aircraft; start: FlightState; onEnd: (end: FlightState) => void; onHangar: () => void; script?: FlightScript }) {
+type Mode = "3d" | "side";
+
+interface Toggles {
+  camera: CameraKind;
+  forces: boolean;
+  model: boolean;
+}
+
+/** The symbols of the readouts for a frame: where the model's directions and forces fall on the picture. */
+function symbols(stage: Stage, s: FlightState, o: Observation, aircraft: Aircraft, drawn: { x: number; h: number; theta: number }, axisHeight: number, width: number, height: number, toggles: Toggles): Pick<HudFrame, "horizon" | "marker" | "forces"> {
+  const px = (w: V3): Px | null => {
+    const p = stage.project(w);
+    return p.front ? { x: p.x * width, y: p.y * height } : null;
+  };
+  const centre: V3 = [drawn.x, drawn.h + axisHeight, 0];
+  const far = 1e6;
+  const along = (elevation: number): V3 => {
+    const d = directionAt(elevation);
+    return [centre[0] + d[0] * far, centre[1] + d[1] * far, centre[2] + d[2] * far];
+  };
+  const inView = (p: Px | null): Px | null => (p && p.x > -50 && p.x < width + 50 && p.y > -50 && p.y < height + 50 ? p : null);
+  const chase = toggles.camera === "chase";
+  const horizon = chase ? inView(px(along(0))) : null;
+  const marker = chase && s.phase === "air" ? inView(px(along(o.gamma))) : null;
+  let forces: HudFrame["forces"] = null;
+  if (toggles.forces) {
+    const from = px(centre);
+    const unit = FORCE_UNIT_L * aircraft.bodyLength_m;
+    const arrow = (f: readonly [number, number]): ArrowPx | null => {
+      const a = forceArrow(f, o.weight_N, unit);
+      const to = px([centre[0] + a[0], centre[1] + a[1], centre[2] + a[2]]);
+      return from && to ? { from, to } : null;
+    };
+    const v = o.vectors;
+    const [lift, drag, thrust, weight, sum] = [arrow(v.lift), arrow(v.drag), arrow(v.thrust), arrow(v.weight), arrow(v.resultant)];
+    if (lift && drag && thrust && weight && sum) {
+      const cone: Px[][] = [];
+      const mu = machConeAngle(o.mach);
+      if (mu !== null) {
+        const pose = poseOf(drawn);
+        const nose: V3 = [centre[0] + pose.forward[0] * 0.7 * aircraft.bodyLength_m, centre[1] + pose.forward[1] * 0.7 * aircraft.bodyLength_m, 0];
+        const lines = machConeLines(nose, directionAt(o.gamma), mu, 2.6 * aircraft.bodyLength_m, 12);
+        const apex = px(nose);
+        const ring = lines.ring.map(px);
+        if (apex && ring.every((p) => p !== null)) {
+          cone.push(ring as Px[]);
+          for (const r of lines.rays) {
+            const end = px(r);
+            if (end) cone.push([apex, end]);
+          }
+        }
+      }
+      forces = { lift, drag, thrust, weight, sum, cone };
+    }
+  }
+  return { horizon, marker, forces };
+}
+
+export function Flight({
+  lang,
+  aircraft,
+  start,
+  onEnd,
+  onHangar,
+  script,
+  scene,
+}: {
+  lang: Lang;
+  aircraft: Aircraft;
+  start: FlightState;
+  onEnd: (end: FlightState) => void;
+  onHangar: () => void;
+  script?: FlightScript;
+  scene: SceneState;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const canvas3dRef = useRef<HTMLCanvasElement>(null);
-  const stageRef = useRef<Stage | null>(null);
-  const [view3d] = useState<boolean>(() => webgl2Available());
   const wrapRef = useRef<HTMLDivElement>(null);
-  const sim = useRef({ prev: start, cur: start, acc: 0, last: null as number | null, steps: 0, viewPrev: viewStart, viewCur: viewStart });
-  const runways = useMemo(() => runwayBoxes(start.scenario), [start.scenario]);
+  const hudRef = useRef<HudHandle>(null);
+  const sim = useRef({ prev: start, cur: start, acc: 0, last: null as number | null, steps: 0, viewPrev: viewStart, viewCur: viewStart, endedAt: null as number | null });
   const input = useRef({ throttle: 0, touchPitch: 0, keys: new Set<string>() });
+  const look = useRef({ yaw: 0, pitch: 0, held: false, x: 0, y: 0 });
   const pausedRef = useRef(false);
   const langRef = useRef(lang);
   const [paused, setPaused] = useState(false);
+  const [mode, setMode] = useState<Mode>(() => (scene.kind !== "none" && (typeof window === "undefined" || window.innerWidth >= WIDE_PX) ? "3d" : "side"));
+  const [toggles, setToggles] = useState<Toggles>({ camera: "chase", forces: false, model: false });
+  const [help, setHelp] = useState(true);
   const [obs, setObs] = useState<Observation>(() => observe(start, aircraft));
   const [state, setState] = useState<FlightState>(start);
   const [throttle, setThrottle] = useState(0);
   const [stick, setStick] = useState(0);
   const prof = useMemo(() => profile(aircraft), [aircraft]);
+  const runways = useMemo(() => runwayBoxes(start.scenario), [start.scenario]);
   const size = useRef({ w: 360, h: 300, dpr: 1 });
+  const sceneSize = useRef({ w: 1280, h: 720 });
   const onEndRef = useRef(onEnd);
+  const modeRef = useRef(mode);
+  const togglesRef = useRef(toggles);
   langRef.current = lang;
   onEndRef.current = onEnd;
+  modeRef.current = mode;
+  togglesRef.current = toggles;
+  const stage = scene.kind === "ready" ? scene.stage : null;
+  const show3d = mode === "3d" && scene.kind === "ready";
+  const preparing = scene.kind === "loading" && mode === "3d";
 
   const setPause = useCallback((p: boolean) => {
     pausedRef.current = p;
@@ -82,7 +180,12 @@ export function Flight({ lang, aircraft, start, onEnd, onHangar, script }: { lan
     return { throttle: input.current.throttle, pitch: keyPitch !== 0 ? keyPitch : input.current.touchPitch, afterburner: false };
   };
 
-  // Canvas size follows its box, at the device's pixel density.
+  // The aircraft on the stage.
+  useEffect(() => {
+    stage?.setAircraft(aircraft);
+  }, [stage, aircraft]);
+
+  // The side view's canvas follows its box, at the device's pixel density.
   useEffect(() => {
     const wrap = wrapRef.current;
     const canvas = canvasRef.current;
@@ -93,44 +196,34 @@ export function Flight({ lang, aircraft, start, onEnd, onHangar, script }: { lan
       size.current = { w: r.width, h: r.height, dpr };
       canvas.width = Math.round(r.width * dpr);
       canvas.height = Math.round(r.height * dpr);
-      stageRef.current?.resize(r.width, r.height, dpr);
     };
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(wrap);
     return () => ro.disconnect();
-  }, []);
+  }, [show3d]);
 
-  // The 3D stage, built once per flight.
+  // The key help leaves after a while.
   useEffect(() => {
-    const canvas = canvas3dRef.current;
-    if (!view3d || !canvas) return;
-    let stage: Stage | null = null;
-    let cancelled = false;
-    void paintReady().then(() => {
-      if (cancelled) return;
-      stage = createStage(canvas, start.scenario);
-      stage.setAircraft(aircraft);
-      const { w, h, dpr } = size.current;
-      stage.resize(w, h, dpr);
-      stageRef.current = stage;
-      publish({ info: stage.info });
-    });
-    return () => {
-      cancelled = true;
-      stageRef.current = null;
-      stage?.dispose();
-    };
-  }, [view3d, aircraft, start.scenario, script]);
+    if (!help) return;
+    const timer = window.setTimeout(() => setHelp(false), HELP_S * 1000);
+    return () => window.clearTimeout(timer);
+  }, [help]);
 
   // Keyboard.
   useEffect(() => {
     const down = (e: KeyboardEvent): void => {
       const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (e.repeat && ["p", "c", "f", "m", "v", "h"].includes(key)) return;
       if (key === "p") {
         setPause(!pausedRef.current);
         return;
       }
+      if (key === "c") setToggles((x) => ({ ...x, camera: x.camera === "chase" ? "tower" : "chase" }));
+      if (key === "f") setToggles((x) => ({ ...x, forces: !x.forces }));
+      if (key === "m") setToggles((x) => ({ ...x, model: !x.model }));
+      if (key === "v") setMode((x) => (x === "3d" ? "side" : "3d"));
+      if (key === "h") setHelp((x) => !x);
       if (["w", "s", "ArrowUp", "ArrowDown", "Shift"].includes(key)) {
         input.current.keys.add(key);
         if (key.startsWith("Arrow")) e.preventDefault();
@@ -159,6 +252,8 @@ export function Flight({ lang, aircraft, start, onEnd, onHangar, script }: { lan
 
   // The loop: fixed physics steps of DT, drawing interpolated between the last two states.
   useEffect(() => {
+    // The flight does not start while the scene is being prepared.
+    if (preparing) return;
     let raf = 0;
     const pal = palette();
     const frame = (now: number): void => {
@@ -166,14 +261,16 @@ export function Flight({ lang, aircraft, start, onEnd, onHangar, script }: { lan
       const last = s.last ?? now;
       const elapsed = (now - last) / 1000;
       s.last = now;
-      if (elapsed > PAUSE_GAP_S && !pausedRef.current) setPause(true);
+      // A scripted flight (development only) is not paused by a slow frame: it has to reach its marks.
+      if (elapsed > PAUSE_GAP_S && !pausedRef.current && !s.cur.outcome && !script) setPause(true);
+      const in3d = modeRef.current === "3d" && stage !== null;
+      const dt = Math.min(elapsed, MAX_FRAME_S);
       if (!pausedRef.current) {
         const k = input.current.keys;
-        const dt = Math.min(elapsed, MAX_FRAME_S);
         if (k.has("w") || k.has("s")) {
           const d = ((k.has("w") ? 1 : 0) - (k.has("s") ? 1 : 0)) * KEY_THROTTLE_RATE * dt;
           input.current.throttle = Math.min(1, Math.max(0, input.current.throttle + d));
-          setThrottle(input.current.throttle);
+          if (!in3d) setThrottle(input.current.throttle);
         }
         s.acc += dt;
         let c = controls();
@@ -190,48 +287,67 @@ export function Flight({ lang, aircraft, start, onEnd, onHangar, script }: { lan
             publish({ [`t${s.steps / 120}`]: { t: s.cur.t, x: s.cur.x, h: s.cur.h, mach: at.mach, maxMach: s.cur.records.maxMach, fuel_kg: s.cur.fuel_kg, liftoff: s.cur.records.liftoff } });
           }
         }
-        setStick(c.pitch);
+        if (script) input.current.throttle = c.throttle;
+        if (!in3d) setStick(c.pitch);
       }
-      const a = Math.min(1, s.acc / DT);
+      // Once the flight has ended the model stands still: the picture is the last state, not a blend towards a step that will not come.
+      const a = s.cur.outcome ? 1 : Math.min(1, s.acc / DT);
       const o = observe(s.cur, aircraft);
-      const stage = stageRef.current;
-      const layout = stage?.layout();
-      if (stage && layout) {
+      const layout = stage?.layout() ?? null;
+      if (in3d && stage && layout) {
         const drawn = blend(s.prev, s.cur, a);
-        stage.draw(flightFrame(drawn, flightCamera(drawn, viewBlend(s.viewPrev, s.viewCur, a), layout, runways, { camera: "chase" })));
-        publish({ frame: { now, steps: s.steps, stats: stage.stats() } });
+        const lk = look.current;
+        if (!lk.held && (lk.yaw !== 0 || lk.pitch !== 0)) {
+          const keepShare = Math.exp(-Math.max(elapsed, 0) / LOOK.back_s);
+          lk.yaw = Math.abs(lk.yaw) < 1e-4 ? 0 : lk.yaw * keepShare;
+          lk.pitch = Math.abs(lk.pitch) < 1e-4 ? 0 : lk.pitch * keepShare;
+        }
+        const looking: Look = lk.yaw === 0 && lk.pitch === 0 ? lookAhead : { yaw: lk.yaw, pitch: lk.pitch };
+        const tg = togglesRef.current;
+        const shake = pausedRef.current ? 0 : shakeAmplitude({ onGround: s.cur.phase === "ground", groundSpeed_m_s: o.speed_m_s, nearStall: o.warnings.nearStall, loadFactor: o.loadFactor });
+        const camera = flightCamera(drawn, viewBlend(s.viewPrev, s.viewCur, a), layout, runways, { camera: tg.camera, look: looking, fovDeg: fovFor(o.speed_m_s), shake: shakeOffset(shake, s.cur.t + s.acc) });
+        stage.draw(flightFrame(drawn, camera, tg.model));
+        const { w, h } = sceneSize.current;
+        hudRef.current?.update({ obs: o, throttle: input.current.throttle, toRunway_m: toLandingRunway(s.cur.x), width: w, height: h, ...symbols(stage, s.cur, o, aircraft, drawn, layout.axisHeight_m, w, h, tg) });
+        if (DEV) publish({ frame: { now, steps: s.steps, stats: stage.stats() } });
+      } else {
+        const ctx = canvasRef.current?.getContext("2d");
+        if (ctx) {
+          const { w, h, dpr } = size.current;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          const lerp = (p: number, q: number): number => p + (q - p) * a;
+          const L = langRef.current;
+          drawScene(ctx, w, h, pal, { x: lerp(s.prev.x, s.cur.x), h: lerp(s.prev.h, s.cur.h), theta: lerp(s.prev.theta, s.cur.theta), obs: o }, prof, s.cur.scenario, {
+            lift: t(L, "forceLift"),
+            weight: t(L, "forceWeight"),
+            thrust: t(L, "forceThrust"),
+            drag: t(L, "forceDrag"),
+            sum: t(L, "forceSum"),
+            height: (m) => t(L, "heightValue", { h: fmt.metres(m) }),
+            scale: (m) => t(L, "scaleBar", { d: fmt.metres(m) }),
+            paused: pausedRef.current ? t(L, "paused") : null,
+          });
+        }
+        setObs(o);
+        setState(s.cur);
       }
-      const ctx = stage ? null : canvasRef.current?.getContext("2d");
-      if (ctx) {
-        const { w, h, dpr } = size.current;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        const lerp = (p: number, q: number): number => p + (q - p) * a;
-        const L = langRef.current;
-        drawScene(ctx, w, h, pal, { x: lerp(s.prev.x, s.cur.x), h: lerp(s.prev.h, s.cur.h), theta: lerp(s.prev.theta, s.cur.theta), obs: o }, prof, s.cur.scenario, {
-          lift: t(L, "forceLift"),
-          weight: t(L, "forceWeight"),
-          thrust: t(L, "forceThrust"),
-          drag: t(L, "forceDrag"),
-          sum: t(L, "forceSum"),
-          height: (m) => t(L, "heightValue", { h: fmt.metres(m) }),
-          scale: (m) => t(L, "scaleBar", { d: fmt.metres(m) }),
-          paused: pausedRef.current ? t(L, "paused") : null,
-        });
-      }
-      setObs(o);
-      setState(s.cur);
       if (s.cur.outcome) {
-        onEndRef.current(s.cur);
-        return;
+        // The model has stopped. The 3D view holds its last picture a moment; the side view goes straight to the report, as before.
+        s.endedAt ??= now;
+        const hold = in3d ? (s.cur.outcome.kind === "landed" ? END_HOLD_S.landed : END_HOLD_S.failure) : 0;
+        if (now - s.endedAt >= hold * 1000) {
+          onEndRef.current(s.cur);
+          return;
+        }
       }
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-    // The loop is built once per flight; inputs, language and the end callback are read from refs.
-  }, [aircraft, prof, setPause, script, runways]);
+    // The loop is built once per flight; inputs, language, toggles and the end callback are read from refs.
+  }, [aircraft, prof, setPause, script, runways, stage, preparing]);
 
-  // Touch: throttle lever on the left, pitch zone on the right.
+  // Touch: throttle lever on the left, pitch zone on the right (side view).
   const lever = (e: ReactPointerEvent<HTMLDivElement>): void => {
     if (e.type === "pointerdown") e.currentTarget.setPointerCapture(e.pointerId);
     else if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
@@ -255,14 +371,128 @@ export function Flight({ lang, aircraft, start, onEnd, onHangar, script }: { lan
     input.current.touchPitch = 0;
   };
 
+  // Looking around with the right button (3D view).
+  const lookDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    if (e.button !== 2) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    look.current = { ...look.current, held: true, x: e.clientX, y: e.clientY };
+  };
+  const lookMove = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    const lk = look.current;
+    if (!lk.held) return;
+    lk.yaw = Math.max(-Math.PI, Math.min(Math.PI, lk.yaw + (e.clientX - lk.x) * LOOK.yawPerPx * DEG));
+    lk.pitch = Math.max(-70 * DEG, Math.min(70 * DEG, lk.pitch + (e.clientY - lk.y) * LOOK.pitchPerPx * DEG));
+    lk.x = e.clientX;
+    lk.y = e.clientY;
+  };
+  const lookUp = (): void => {
+    look.current.held = false;
+  };
+
+  const dims = { n: String(VIEW_DIMENSIONS) };
+
+  if (preparing) {
+    return (
+      <main className="flight-flight3d">
+        <p className="flight-scene3d flight-hangar-loading">{t(lang, "loading")}</p>
+      </main>
+    );
+  }
+
+  if (show3d && scene.kind === "ready") {
+    return (
+      <main className="flight-flight3d">
+        <SceneSlot
+          stage={scene.stage}
+          canvas={scene.canvas}
+          label={t(lang, "scene3dLabel", dims)}
+          className="flight-scene3d"
+          data-paused={paused ? "1" : "0"}
+          onSize={(w, h) => {
+            sceneSize.current = { w, h };
+          }}
+          onPointerDown={lookDown}
+          onPointerMove={lookMove}
+          onPointerUp={lookUp}
+          onPointerCancel={lookUp}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <Hud ref={hudRef} lang={lang} />
+          <div className="flight-hud-switches">
+            <button type="button" onClick={() => setToggles((x) => ({ ...x, camera: x.camera === "chase" ? "tower" : "chase" }))}>
+              {t(lang, toggles.camera === "chase" ? "cameraChase" : "cameraTower")}
+            </button>
+            <button type="button" aria-pressed={toggles.forces} onClick={() => setToggles((x) => ({ ...x, forces: !x.forces }))}>
+              {t(lang, "forcesLayer")}
+            </button>
+            <button type="button" aria-pressed={toggles.model} onClick={() => setToggles((x) => ({ ...x, model: !x.model }))}>
+              {t(lang, "modelLayer")}
+            </button>
+            <button type="button" onClick={() => setMode("side")}>
+              {t(lang, "sideView")}
+            </button>
+            <button type="button" aria-pressed={paused} onClick={() => setPause(!paused)}>
+              {t(lang, "pause")}
+            </button>
+          </div>
+          {help && !paused && (
+            <dl className="flight-hud-keys" aria-label={t(lang, "keysLabel")}>
+              {(
+                [
+                  ["throttle", ["W", "S"]],
+                  ["pitch", ["↑", "↓"]],
+                  ["keyCamera", ["C"]],
+                  ["forcesLayer", ["F"]],
+                  ["keyModel", ["M"]],
+                  ["keySide", ["V"]],
+                  ["pause", ["P"]],
+                  ["keyHelp", ["H"]],
+                ] as const
+              ).map(([key, caps]) => (
+                <div key={key}>
+                  <dt>{t(lang, key)}</dt>
+                  <dd>
+                    {caps.map((c) => (
+                      <kbd key={c}>{c}</kbd>
+                    ))}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {paused && (
+            <div className="flight-hud-pause">
+              <h2>{t(lang, "paused")}</h2>
+              <div className="flight-hud-pause-buttons">
+                <button type="button" className="flight-primary" onClick={() => setPause(false)}>
+                  {t(lang, "resume")}
+                </button>
+                <button type="button" onClick={onHangar}>
+                  {t(lang, "toHangar")}
+                </button>
+              </div>
+              <p>{t(lang, "pauseNote")}</p>
+            </div>
+          )}
+        </SceneSlot>
+      </main>
+    );
+  }
+
   const ev = (e: FlightEvidence): string => t(lang, EVIDENCE_KEY[e]);
   const engineWarnings = obs.warnings.engineLimits;
   const toRunway = toLandingRunway(state.x);
 
   return (
     <main className="flight-flight">
+      {scene.kind === "none" && <p className="flight-note">{t(lang, "noWebgl", dims)}</p>}
+      {scene.kind === "ready" && (
+        <button type="button" className="flight-leave" onClick={() => setMode("3d")}>
+          {t(lang, "view3d", dims)}
+        </button>
+      )}
       <div className="flight-scene" ref={wrapRef}>
-        {view3d ? <canvas ref={canvas3dRef} role="img" aria-label={t(lang, "sceneLabel")} /> : <canvas ref={canvasRef} role="img" aria-label={t(lang, "sceneLabel")} />}
+        <canvas ref={canvasRef} role="img" aria-label={t(lang, "sceneLabel")} />
       </div>
       <section className="flight-readouts" aria-live="off">
         <div>

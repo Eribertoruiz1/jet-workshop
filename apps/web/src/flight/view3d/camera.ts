@@ -127,7 +127,7 @@ export const TOWER = {
   left_m: 330,
   height_m: 26,
   /** The aircraft fills about this share of the picture's height */
-  fill: 0.2,
+  fill: 0.42,
   minFovDeg: 0.6,
   maxFovDeg: 38,
 } as const;

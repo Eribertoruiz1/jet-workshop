@@ -129,6 +129,52 @@ async function riskSet(base) {
   await gpu.browser.close();
 }
 
+/** The page itself, as a player sees it: the hangar, then a scripted flight with its readouts, layers, cameras, side view and pause. */
+async function pageSet(base, kind) {
+  const b = await launch(kind);
+  const shot = async (name) => {
+    await b.page.waitForTimeout(350);
+    const path = join(outDir, `${kind}-page-${name}.png`);
+    await b.page.screenshot({ path });
+    report.shots.push({ browser: kind, name: `page-${name}`, file: relative(path) });
+  };
+  await b.page.goto(`${base}flight.html`, { waitUntil: "load" });
+  await b.page.waitForSelector(".flight-hangar-scene canvas", { timeout: 120000 });
+  await b.page.waitForTimeout(900);
+  report.browsers[kind] = await b.page.evaluate(() => window.__flight3d?.info);
+  await shot("hangar");
+  await b.page.getByRole("button", { name: "Qué calcula el modelo", exact: true }).click();
+  await shot("hangar-model");
+  await b.page.getByRole("button", { name: "Ala con 47° de flecha", exact: true }).click();
+  await b.page.getByRole("button", { name: "Qué calcula el modelo", exact: true }).click();
+  const box = await b.page.locator(".flight-hangar-scene").boundingBox();
+  await b.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await b.page.mouse.down();
+  await b.page.mouse.move(box.x + box.width / 2 + 260, box.y + box.height / 2 - 60, { steps: 8 });
+  await b.page.mouse.up();
+  await shot("hangar-47-turned");
+  // A flight flown by the autopilot inside the page.
+  await b.page.goto(`${base}flight.html?script=crossing`, { waitUntil: "load" });
+  await b.page.waitForFunction(() => window.__flight3d?.t4 !== undefined, null, { timeout: 120000 });
+  await shot("flight-roll");
+  await b.page.waitForFunction(() => window.__flight3d?.t34 !== undefined, null, { timeout: 120000 });
+  await b.page.keyboard.press("f");
+  await shot("flight-forces");
+  await b.page.keyboard.press("m");
+  await shot("flight-model");
+  await b.page.keyboard.press("m");
+  await b.page.keyboard.press("c");
+  await shot("flight-tower");
+  await b.page.keyboard.press("c");
+  await b.page.keyboard.press("f");
+  await b.page.keyboard.press("v");
+  await shot("flight-side");
+  await b.page.keyboard.press("v");
+  await b.page.keyboard.press("p");
+  await shot("flight-paused");
+  await b.browser.close();
+}
+
 const server = await createServer({ root: appRoot, configFile: join(appRoot, "vite.config.ts"), logLevel: "warn", server: { port: 5183, strictPort: false, host: "127.0.0.1" } });
 await server.listen();
 const base = server.resolvedUrls.local[0];
@@ -143,6 +189,8 @@ try {
     await b.browser.close();
   } else if (set === "risk") {
     await riskSet(base);
+  } else if (set === "page") {
+    await pageSet(base, args.get("browser") ?? "gpu");
   }
 } finally {
   await server.close();
