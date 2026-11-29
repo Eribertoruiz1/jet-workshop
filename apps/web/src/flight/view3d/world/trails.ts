@@ -37,7 +37,7 @@ uniform float uScale; // pixels per metre at one metre from the eye
 void main() {
   vPuff = puff;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  float radius = (1.2 + 5.5 * sqrt(puff.x)) * (0.75 + 0.5 * puff.z);
+  float radius = (1.2 + 5.5 * sqrt(puff.x)) * (0.75 + 0.5 * puff.z) * (1.0 + 0.3 * max(puff.y - 1.0, 0.0));
   gl_PointSize = min(2.0 * radius * uScale / max(-mv.z, 0.1), 900.0);
   gl_Position = projectionMatrix * mv;
 }
@@ -52,7 +52,7 @@ void main() {
   float r = dot(c, c);
   if (r > 1.0) discard;
   float soft = (1.0 - r) * (1.0 - r);
-  float alpha = 0.17 * vPuff.y * soft * smoothstep(0.0, 0.08, vPuff.x) * (1.0 - vPuff.x) * (1.0 - vPuff.x);
+  float alpha = min(0.17 * vPuff.y, 0.8) * soft * smoothstep(0.0, 0.08, vPuff.x) * (1.0 - vPuff.x) * (1.0 - vPuff.x);
   gl_FragColor = vec4(uColour, alpha);
 }
 `;

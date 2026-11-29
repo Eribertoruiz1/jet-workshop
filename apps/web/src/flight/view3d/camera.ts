@@ -125,9 +125,10 @@ export const TOWER = {
   along: 0.3,
   /** To the left of the runway's axis, m: the side the sun lights */
   left_m: 330,
-  height_m: 26,
-  /** The aircraft fills about this share of the picture's height */
-  fill: 0.42,
+  /** Low enough for the horizon and the ranges to stay in the picture behind an aircraft on the runway */
+  height_m: 9,
+  /** The aircraft's length is about this share of the picture's height */
+  fill: 0.34,
   minFovDeg: 0.6,
   maxFovDeg: 38,
 } as const;

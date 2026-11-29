@@ -63,6 +63,8 @@ export const SUN_ELEVATION = 30 * DEG;
 export const SUN_AZIMUTH = -135 * DEG;
 /** Exposure of the tone curve: places the sunlit desert on screen. Set by eye. */
 export const EXPOSURE = 0.42;
+/** How much of the sun the aircraft's shadow on itself takes away, 0 to 1. Set by eye; see where it is used. */
+export const SELF_SHADOW = 0.7;
 
 /** Unit vector from the scene towards the sun. */
 export function sunDirection(elevation = SUN_ELEVATION, azimuth = SUN_AZIMUTH): V3 {
@@ -142,6 +144,9 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
   light.shadow.mapSize.set(2048, 2048);
   light.shadow.bias = -0.0004;
   light.shadow.normalBias = 0.012;
+  // Drawing, not physics: a part in the shadow of another keeps some of the sun. It stands for the light the lit parts next to it
+  // throw back, which the scene does not compute; without it the metal in shadow mirrors the sky alone and reads as a blue patch.
+  light.shadow.intensity = SELF_SHADOW;
   scene.add(light, light.target);
 
   // The aircraft's shadow on the ground: its outline seen from the sun, which the ground shader reads.

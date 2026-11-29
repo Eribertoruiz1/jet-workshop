@@ -127,7 +127,9 @@ export function turn(f: Frame, a: number, u: number, s: number): V3 {
 /**
  * A surface of revolution about the frame's `along` axis: `profile` is a list
  * of [distance along, radius]. Normals are those of the smooth surface, from
- * the slope of the profile. `outward` false gives the inside of a tube.
+ * the slope of the profile, for a profile that runs the way `along` grows:
+ * run the other way, the normals turn over. `outward` false gives the inside
+ * of a tube.
  * The texture runs u along the profile and v around, starting below (-up)
  * and going towards +side.
  */

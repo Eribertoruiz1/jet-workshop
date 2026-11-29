@@ -106,7 +106,7 @@ void main() {
       vec2 at = uEye + v.xz * tc;
       float streaks = wisps(at + 9000.0 * wisps(at, 32768.0, 3.0), 16384.0, 11.0);
       float patches = pnoise(at / 65536.0 + 5.0, 4.0);
-      float cover = smoothstep(0.55, 0.82, streaks) * smoothstep(0.5, 0.72, patches) * smoothstep(1500.0, 4500.0, under);
+      float cover = smoothstep(0.55, 0.82, streaks) * smoothstep(0.5, 0.72, patches) * smoothstep(3000.0, 6000.0, under);
       vec2 col = atmColumn(h0, v.y, tc);
       vec3 reaches = exp(-(ATM_BETA_R * col.x + ATM_BETA_ME * col.y));
       vec3 ice = ATM_SUN_E * atmSun(CIRRUS_H) * 0.085 + ATM_MULTIPLE * 2.5;

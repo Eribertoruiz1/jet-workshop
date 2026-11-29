@@ -80,7 +80,7 @@ export const SHOTS: Record<string, Shot> = {
   "flight-roll": { design: CROSSING.design, script: CROSSING, time_s: 19, camera: "chase" },
   "flight-liftoff": { design: CROSSING.design, script: CROSSING, time_s: 32.6, camera: threeQuarter },
   "flight-climb": { design: CROSSING.design, script: CROSSING, time_s: 62, camera: "chase" },
-  "flight-approach": { design: CROSSING.design, script: CROSSING, time_s: 524, camera: "chase" },
+  "flight-approach": { design: CROSSING.design, script: CROSSING, time_s: 535, camera: "chase" },
   "flight-touchdown": { design: CROSSING.design, script: CROSSING, time_s: 543, camera: threeQuarter },
   "flight-tower": { design: CROSSING.design, script: CROSSING, time_s: 31, camera: "tower" },
   // The gate-1 aircraft: the cruise at 10 km and the pass through Mach 1.

@@ -244,6 +244,14 @@ function paintBody(c: PaintColours): Layer {
   return l;
 }
 
+/** The wing's bands: from and to (chord fractions), how much darker (negative: lighter) and the roughness the band leans to, or null. Drawing, set by eye. */
+const WING_BANDS: readonly (readonly [number, number, number, number | null])[] = [
+  [0, 0.07, 0.1, 0.22],
+  [0.25, 0.45, -0.05, null],
+  [0.45, 0.7, 0.04, null],
+  [0.7, 1, 0.11, 0.46],
+];
+
 function paintWing(c: PaintColours): Layer {
   const l = layer(1024, 2048);
   const rand = seeded(1952);
@@ -252,6 +260,16 @@ function paintWing(c: PaintColours): Layer {
   for (let i = 0; i <= 10; i++) ribs.push(i / 10);
   // A flat sheet shows every difference between panels at once: the wing's panels are long, and close to each other in finish.
   panels(l, chords, ribs, c.aluminium, rand, [0.28, 0.4]);
+  // Bands along the span, as the sheets of a wing run: the leading-edge strip, the box and the control surfaces are of different
+  // stock and do not weather alike. Each band is one tone from root to tip, so the wing reads as built without turning into a quilt.
+  for (const [x0, x1, darker, roughness] of WING_BANDS) {
+    l.colour.fillStyle = darker >= 0 ? `rgba(0, 0, 0, ${darker})` : `rgba(255, 255, 255, ${-darker})`;
+    l.colour.fillRect(x0 * l.w, 0, (x1 - x0) * l.w, l.h);
+    if (roughness !== null) {
+      l.surface.fillStyle = `rgba(255, ${Math.round(roughness * 255)}, 255, 0.7)`;
+      l.surface.fillRect(x0 * l.w, 0, (x1 - x0) * l.w, l.h);
+    }
+  }
   streaks(l, rand, 700, true);
   const segs: [number, number, number, number][] = [];
   for (const x of chords.slice(1, -1)) segs.push([x, 0, x, 1]);

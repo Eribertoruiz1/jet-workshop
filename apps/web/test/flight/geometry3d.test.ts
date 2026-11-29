@@ -140,6 +140,22 @@ describe("the parts of the dressed aircraft", () => {
     }
   });
 
+  it("has a nozzle whose dark inside faces its axis and aft, so it is drawn when seen from behind", () => {
+    const inside = parts.find((p) => p.name === "nozzle-inside")!.mesh;
+    for (let i = 0; i < inside.positions.length; i += 3) {
+      const dy = inside.positions[i + 1]! - layout.axisHeight_m;
+      const dz = inside.positions[i + 2]!;
+      const radial = dy * inside.normals[i + 1]! + dz * inside.normals[i + 2]!;
+      // The wall faces the axis; the bottom of the pipe faces aft (-X).
+      expect(radial, `vertex ${i / 3}`).toBeLessThanOrEqual(1e-6);
+      expect(inside.normals[i]!, `vertex ${i / 3}`).toBeLessThanOrEqual(1e-6);
+    }
+    // Its bottom is behind the body's flat base, which would cover it otherwise.
+    const body = parts.find((p) => p.name === "body")!.mesh;
+    const bodyEnd = Math.min(...vertices(body).map((v) => v[0]));
+    expect(Math.max(...vertices(inside).map((v) => v[0]))).toBeLessThan(bodyEnd);
+  });
+
   it("stands on its wheels: with the model at height zero the three tyres touch the ground and nothing is below it", () => {
     const tyres = parts.filter((p) => p.name.endsWith("-tyre"));
     expect(tyres.length).toBe(3);

@@ -244,7 +244,7 @@ float endMarkings(float along, float across, float halfWidth, vec2 digits) {
     float dl = digitStrokes(int(digits.x + 0.5), pl - vec2(inset), half2 - vec2(2.0 * inset));
     float dr = digitStrokes(int(digits.y + 0.5), pr - vec2(inset), half2 - vec2(2.0 * inset));
     float d = min(dl, dr);
-    float w = max(fwidth(d), 1e-5);
+    float w = max(length(vec2(dFdx(d), dFdy(d))), 1e-5);
     paint = max(paint, clamp((inset - d) / w + 0.5, 0.0, 1.0));
   }
   // Aiming point: two blocks.

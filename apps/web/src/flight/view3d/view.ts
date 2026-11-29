@@ -21,8 +21,9 @@ const DEG = Math.PI / 180;
 /** Steps of the model between two puffs of dust, and between two points of the contrail. */
 export const DUST_EVERY = 5;
 export const CONTRAIL_EVERY = 15;
-/** Puffs raised at once where a flight ends on the ground. */
+/** Puffs raised at once where a flight ends on the ground, and their strength: a cloud that hides most of the aircraft. Drawing. */
 export const IMPACT_PUFFS = 14;
+export const IMPACT_STRENGTH = 4;
 
 export interface ViewState {
   readonly rig: ChaseRig;
@@ -68,7 +69,7 @@ export function viewStep(view: ViewState, state: FlightState, aircraft: Aircraft
       if (ended && state.h <= 0.5 && state.outcome?.kind !== "landed") {
         // The flight ended on the ground: the dust of the impact, where it happened.
         for (let i = 0; i < IMPACT_PUFFS; i++) {
-          fresh.push({ position: [state.x + (scatter(steps * 31 + i) - 0.3) * 2.2 * L, 0, (scatter(steps * 17 + i) - 0.5) * 1.6 * L], born: state.t - 0.25 * scatter(steps + i * 3), strength: 1, seed: scatter(steps * 7 + i) });
+          fresh.push({ position: [state.x + (scatter(steps * 31 + i) - 0.3) * 2.2 * L, 0, (scatter(steps * 17 + i) - 0.5) * 1.6 * L], born: state.t - 0.25 * scatter(steps + i * 3), strength: IMPACT_STRENGTH, seed: scatter(steps * 7 + i) });
         }
       } else {
         const strength = dustStrength(state.phase === "ground", o.speed_m_s, o.thrust_N, o.weight_N);

@@ -1,6 +1,7 @@
 import { forwardRef, useImperativeHandle, useRef } from "react";
 import type { FlightEvidence, Observation } from "@jet-workshop/physics/flight";
 import * as fmt from "../format.ts";
+import { RUNWAY_LENGTH_M } from "../scenario.ts";
 import { t, type Lang, type StringKey } from "../strings.ts";
 
 /**
@@ -44,7 +45,8 @@ export interface HudHandle {
   update(frame: HudFrame): void;
 }
 
-const EVIDENCE_KEY: Record<FlightEvidence, StringKey> = { validated: "validated", estimated: "estimated", "no-data": "noData" };
+// After the name of a force and a colon: "Sustentación: valor estimado".
+const EVIDENCE_KEY: Record<FlightEvidence, StringKey> = { validated: "hudValidated", estimated: "hudEstimated", "no-data": "hudNoData" };
 const FORCES = ["lift", "drag", "thrust", "weight"] as const;
 const STATUS_KEY = { lift: "statusLift", drag: "statusDrag", thrust: "statusThrust", weight: "statusWeight" } as const;
 const FORCE_KEY = { lift: "forceLift", drag: "forceDrag", thrust: "forceThrust", weight: "forceWeight", sum: "forceSum" } as const;
@@ -98,7 +100,10 @@ export const Hud = forwardRef<HudHandle, { lang: Lang }>(function Hud({ lang }, 
         text("speed", t(L, "speedKmh", { v: fmt.kmh(o.speed_m_s) }));
         text("mach", t(L, "figureMach", { m: fmt.mach(o.mach) }));
         text("height", t(L, "heightValue", { h: fmt.metres(o.height_m) }));
-        text("runway", t(L, "runwayValue", { d: fmt.km(f.toRunway_m) }));
+        // Ahead of the landing runway, the distance to its threshold; over it, the runway that is left; past it, no figure.
+        const past = -f.toRunway_m;
+        text("runwayName", t(L, past >= 0 && past <= RUNWAY_LENGTH_M ? "runwayLeftLabel" : "runwayLabel"));
+        text("runway", past > RUNWAY_LENGTH_M ? t(L, "runwayBehind") : t(L, "runwayValue", { d: fmt.km(past >= 0 ? RUNWAY_LENGTH_M - past : f.toRunway_m) }));
         text("throttle", t(L, "throttleValue", { p: fmt.percent(f.throttle) }));
         attr("throttleFill", "style", `height:${(Math.min(1, Math.max(0, f.throttle)) * 100).toFixed(1)}%`);
         text("fuel", t(L, "fuelValue", { f: fmt.percent(o.fuelFraction) }));
@@ -167,7 +172,7 @@ export const Hud = forwardRef<HudHandle, { lang: Lang }>(function Hud({ lang }, 
       <div className="flight-hud-corner flight-hud-tr">
         <span className="flight-hud-name">{t(lang, "heightLabel")}</span>
         <strong ref={keep("height")} className="flight-hud-big flight-num" />
-        <span className="flight-hud-name">{t(lang, "runwayLabel")}</span>
+        <span ref={keep("runwayName")} className="flight-hud-name" />
         <span ref={keep("runway")} className="flight-hud-value flight-num" />
       </div>
       <div className="flight-hud-corner flight-hud-bl">
@@ -187,7 +192,7 @@ export const Hud = forwardRef<HudHandle, { lang: Lang }>(function Hud({ lang }, 
         <ul className="flight-hud-status" aria-label={t(lang, "statusLabel")}>
           {FORCES.map((k) => (
             <li key={k}>
-              <span className="flight-hud-name">{t(lang, STATUS_KEY[k])}</span> <span ref={keep(`status-${k}`)} />
+              <span className="flight-hud-name">{t(lang, STATUS_KEY[k])}:</span> <span ref={keep(`status-${k}`)} />
             </li>
           ))}
         </ul>

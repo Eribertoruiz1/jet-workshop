@@ -55,6 +55,11 @@ const es = {
   validated: "Comprobado con medidas",
   estimated: "Estimado",
   noData: "Sin datos",
+  hudValidated: "valor comprobado con medidas",
+  hudEstimated: "valor estimado",
+  hudNoData: "sin datos",
+  runwayLeftLabel: "Pista restante",
+  runwayBehind: "quedó atrás",
 
   nearStall: "Cerca de la pérdida",
   wingLimit: "Límite del ala",
@@ -174,6 +179,11 @@ const en: Record<StringKey, string> = {
   validated: "Checked against measurements",
   estimated: "Estimated",
   noData: "No data",
+  hudValidated: "value checked against measurements",
+  hudEstimated: "estimated value",
+  hudNoData: "no data",
+  runwayLeftLabel: "Runway left",
+  runwayBehind: "behind",
 
   nearStall: "Near the stall",
   wingLimit: "Wing limit",

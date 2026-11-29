@@ -353,10 +353,12 @@ export function aircraftParts(ac: Aircraft): Part[] {
         F,
       ),
     );
+    // From the bottom of the pipe to the exit: `revolve` takes the sense of the profile for its normals, and the inside of a tube
+    // has to run the way the station grows. Run the other way, this wall faced outwards and was not drawn from behind.
     const inner = revolve(
       [
-        [exit, n.exitRadius_D * D * n.lip],
         [exit - n.depth_L * L, n.insideRadius_D * D],
+        [exit, n.exitRadius_D * D * n.lip],
       ],
       48,
       F,
