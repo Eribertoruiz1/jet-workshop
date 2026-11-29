@@ -88,7 +88,8 @@ function panels(l: Layer, xs: readonly number[], ys: readonly number[], base: st
       const warm = (rand() - 0.5) * 0.012;
       l.colour.fillStyle = `rgb(${Math.round(r * shade * (1 + warm))}, ${Math.round(g * shade)}, ${Math.round(b * shade * (1 - warm))})`;
       l.colour.fillRect(x, y, w + 1, h + 1);
-      const rough = PANEL_ROUGHNESS[0] + (PANEL_ROUGHNESS[1] - PANEL_ROUGHNESS[0]) * rand();
+      // Most panels near the middle of the range, a few at its ends: neighbours differ, but the skin does not turn into a quilt.
+      const rough = PANEL_ROUGHNESS[0] + (PANEL_ROUGHNESS[1] - PANEL_ROUGHNESS[0]) * ((rand() + rand() + rand()) / 3);
       l.surface.fillStyle = surfaceStyle(rough, 1);
       l.surface.fillRect(x, y, w + 1, h + 1);
     }

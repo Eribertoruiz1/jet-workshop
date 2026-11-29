@@ -48,9 +48,9 @@ export const SCENE_COLOURS = {
   aluminium: "#F5F6F6",
   antiglare: "#1B1D1F",
   testOrange: "#FF4F00",
-  asphalt: "#3A3C3F",
+  asphalt: "#56585B",
   marking: "#ECECE6",
-  desert: "#B8A58A",
+  desert: "#B9AB93",
   scrub: "#7D7A5C",
   rock: "#8C7B6B",
 } as const;
@@ -60,7 +60,7 @@ export const SUN_ELEVATION = 30 * DEG;
 /** Sun azimuth measured from the route's direction towards the right, rad: behind and to the left of the route. */
 export const SUN_AZIMUTH = -135 * DEG;
 /** Exposure of the tone curve: places the sunlit desert on screen. Set by eye. */
-export const EXPOSURE = 0.26;
+export const EXPOSURE = 0.42;
 
 /** Unit vector from the scene towards the sun. */
 export function sunDirection(elevation = SUN_ELEVATION, azimuth = SUN_AZIMUTH): V3 {
@@ -84,6 +84,7 @@ export interface StageOptions {
   readonly depth?: DepthMode;
   readonly preserve?: boolean;
   readonly tone?: ToneCurve;
+  readonly look?: readonly [number, number];
   readonly exposure?: number;
   /** Draws the stand-in probes of the risk test (far ridges and the pair of sheets that tests the depth buffer). */
   readonly probes?: boolean;
@@ -104,7 +105,7 @@ export interface Stage {
 }
 
 export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, options: StageOptions = {}): Stage {
-  const gfx: Gfx = createGfx(canvas, { ...(options.depth ? { depth: options.depth } : {}), ...(options.tone ? { tone: options.tone } : {}), preserve: options.preserve === true });
+  const gfx: Gfx = createGfx(canvas, { ...(options.depth ? { depth: options.depth } : {}), ...(options.tone ? { tone: options.tone } : {}), ...(options.look ? { look: options.look } : {}), preserve: options.preserve === true });
   gfx.exposure = options.exposure ?? EXPOSURE;
   const renderer = gfx.renderer;
   renderer.shadowMap.enabled = true;
@@ -119,7 +120,7 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
   scene.add(sky.background);
 
   const runways = runwayBoxes(scenario);
-  const ground: Ground = createGround(runways, SCENE_COLOURS, sun, options.plain === true);
+  const ground: Ground = createGround(runways, SCENE_COLOURS, sun, { plain: options.plain === true });
   scene.add(ground.object);
 
   // The sun: the scene's one light. It follows the aircraft, and its shadow map covers the aircraft only (the aircraft's shadow on itself).

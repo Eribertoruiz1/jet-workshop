@@ -16,7 +16,9 @@
  *   buffer"; needs the EXT_clip_control extension). Without the extension the
  *   renderer falls back to the ordinary depth buffer and says so;
  * - four samples per pixel, resolved before the output pass.
- * The output pass applies the tone curve and the sRGB transfer, and adds a
+ * The output pass applies the tone curve (AgX, which keeps hues as they
+ * brighten: the sun on metal goes to white, not to yellow), a little more
+ * contrast and colour on top of it, and the sRGB transfer; and it adds a
  * fixed half-bit dither so the sky does not band in 8 bits.
  */
 
@@ -44,6 +46,8 @@ import {
 } from "three";
 
 export type DepthMode = "reversed" | "standard";
+/** Contrast and saturation on top of AgX: the curve alone is flat. The values of Blender's "Punchy" look for AgX. */
+export const AGX_LOOK = [1.35, 1.4] as const;
 /** The tone curve of the output pass. */
 export type ToneCurve = "agx" | "aces" | "neutral";
 
@@ -53,6 +57,8 @@ export interface GfxOptions {
   /** Keep the drawn frame readable after it is shown (photo mode reads it back). */
   readonly preserve?: boolean;
   readonly tone?: ToneCurve;
+  /** Contrast (a power) and saturation applied after the tone curve. */
+  readonly look?: readonly [number, number];
   /** Largest device pixel ratio drawn. */
   readonly maxPixelRatio?: number;
 }
@@ -114,6 +120,7 @@ void main() {
 
 const OUTPUT_FRAGMENT = /* glsl */ `
 uniform sampler2D tScene;
+uniform vec2 uLook; // contrast (a power) and saturation applied after the tone curve
 varying vec2 vUv;
 
 // A fixed pattern (interleaved gradient noise, Jimenez 2014): the same pixel always gets the same offset.
@@ -124,6 +131,8 @@ float pattern(vec2 p) {
 void main() {
   gl_FragColor = vec4(texture2D(tScene, vUv).rgb, 1.0);
   #include <tonemapping_fragment>
+  vec3 graded = pow(max(gl_FragColor.rgb, 0.0), vec3(uLook.x));
+  gl_FragColor.rgb = clamp(mix(vec3(dot(graded, vec3(0.2126, 0.7152, 0.0722))), graded, uLook.y), 0.0, 1.0);
   #include <colorspace_fragment>
   gl_FragColor.rgb += (pattern(gl_FragCoord.xy) - 0.5) / 255.0;
 }
@@ -148,7 +157,8 @@ export function createGfx(canvas: HTMLCanvasElement, options: GfxOptions = {}): 
   renderer.info.autoReset = false;
   renderer.shadowMap.enabled = false;
 
-  const tone = options.tone === "agx" ? AgXToneMapping : options.tone === "neutral" ? NeutralToneMapping : ACESFilmicToneMapping;
+  const tone = options.tone === "aces" ? ACESFilmicToneMapping : options.tone === "neutral" ? NeutralToneMapping : AgXToneMapping;
+  const look = options.look ?? (tone === AgXToneMapping ? AGX_LOOK : ([1, 1] as const));
   const samples = Math.min(4, renderer.capabilities.maxSamples);
   const target = new WebGLRenderTarget(4, 4, {
     type: HalfFloatType,
@@ -164,7 +174,7 @@ export function createGfx(canvas: HTMLCanvasElement, options: GfxOptions = {}): 
   });
 
   const outputMaterial = new ShaderMaterial({
-    uniforms: { tScene: { value: target.texture } },
+    uniforms: { tScene: { value: target.texture }, uLook: { value: new Vector2(look[0], look[1]) } },
     vertexShader: OUTPUT_VERTEX,
     fragmentShader: OUTPUT_FRAGMENT,
     depthTest: false,

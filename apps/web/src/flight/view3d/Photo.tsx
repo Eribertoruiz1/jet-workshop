@@ -41,6 +41,7 @@ export function Photo({ name, build }: { name: string; build: (design: Design) =
         const depth: DepthMode = params.get("depth") === "standard" ? "standard" : "reversed";
         const tone = params.get("tone") as ToneCurve | null;
         const exposure = Number(params.get("exposure"));
+        const look = params.get("look")?.split(",").map(Number);
         stage = createStage(canvas, SCENARIO, {
           depth,
           preserve: true,
@@ -48,6 +49,7 @@ export function Photo({ name, build }: { name: string; build: (design: Design) =
           plain: params.has("plain"),
           ...(tone ? { tone } : {}),
           ...(exposure > 0 ? { exposure } : {}),
+          ...(look && look.length === 2 && look.every((x) => x > 0) ? { look: [look[0]!, look[1]!] as const } : {}),
         });
         stage.resize(window.innerWidth, window.innerHeight, 1);
         stage.setAircraft(aircraft);

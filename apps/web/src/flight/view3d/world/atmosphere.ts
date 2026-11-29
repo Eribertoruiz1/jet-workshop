@@ -17,7 +17,9 @@
  *   too (plane-parallel). With the sun 30 deg up that costs nothing visible.
  * - Sunlight scattered once is integrated along the line of sight, with the
  *   light lost on the way in and on the way out. Light scattered more than
- *   once is one constant, isotropic term (`MULTIPLE`), set by eye.
+ *   once is not computed: it is one constant, bluish light that every bit of
+ *   air and haze sends on in all directions (`MULTIPLE`), set by eye. Without
+ *   it the sky near the horizon comes out green, which it is not.
  * Drawing, not physics of the flight: the flight model has its own standard
  * atmosphere and does not read this file.
  *
@@ -45,10 +47,10 @@ export const SCALE_HEIGHT_MIE_M = 1200;
 export const MIE_G = 0.76;
 /** Ozone: absorption per metre times a layer 15 km thick, as one column. */
 export const OZONE_COLUMN: V3 = [0.65e-6 * 15000, 1.881e-6 * 15000, 0.085e-6 * 15000];
-/** Light scattered more than once, as an isotropic phase value per steradian. Set by eye. */
-export const MULTIPLE = 0.034;
-/** Sunlight above the air, in the scene's units of irradiance. Slightly warm white. */
-export const SUN_IRRADIANCE: V3 = [20, 19.4, 18.6];
+/** Light scattered more than once: what each bit of air or haze sends on per steradian, in the scene's units. Set by eye. */
+export const MULTIPLE: V3 = [0.16, 0.24, 0.36];
+/** Sunlight above the air, in the scene's units of irradiance. */
+export const SUN_IRRADIANCE: V3 = [20, 20, 20];
 /** Mean reflectance of the valley floor seen from far away, linear. Drawing. */
 export const GROUND_ALBEDO: V3 = [0.36, 0.3, 0.22];
 /** Height above which the air is taken as empty, m. */
@@ -70,7 +72,7 @@ const float ATM_BETA_MS = ${f(BETA_MIE_SCATTERING)};
 const float ATM_H_M = ${f(SCALE_HEIGHT_MIE_M)};
 const float ATM_G = ${f(MIE_G)};
 const vec3 ATM_OZONE = ${v3(OZONE_COLUMN)};
-const float ATM_MULTIPLE = ${f(MULTIPLE)};
+const vec3 ATM_MULTIPLE = ${v3(MULTIPLE)};
 const vec3 ATM_SUN_E = ${v3(SUN_IRRADIANCE)};
 const vec3 ATM_GROUND = ${v3(GROUND_ALBEDO)};
 const float ATM_TOP = ${f(TOP_M)};
@@ -110,7 +112,7 @@ vec3 atmScatter(float h0, vec3 v, float tEnd, const int steps, out vec3 through)
     float dR = exp(-h / ATM_H_R);
     float dM = exp(-h / ATM_H_M);
     vec3 sR = ATM_BETA_R * dR;
-    vec3 source = (sR * (pR + ATM_MULTIPLE) + ATM_BETA_MS * dM * (pM + ATM_MULTIPLE)) / (sR + ATM_BETA_ME * dM) * ATM_SUN_E * atmSun(h);
+    vec3 source = ((sR * pR + ATM_BETA_MS * dM * pM) * ATM_SUN_E * atmSun(h) + (sR + ATM_BETA_MS * dM) * ATM_MULTIPLE) / (sR + ATM_BETA_ME * dM);
     light += source * (before - now);
     before = now;
     tBefore = t;
@@ -177,7 +179,7 @@ export function scatter(height_m: number, view: V3, sun: V3, length_m: number, s
     const sun_h = sunlight(h, elevation);
     for (let ch = 0; ch < 3; ch++) {
       const sR = BETA_RAYLEIGH[ch]! * dR;
-      const source = ((sR * (pR + MULTIPLE) + BETA_MIE_SCATTERING * dM * (pM + MULTIPLE)) / (sR + BETA_MIE_EXTINCTION * dM)) * sun_h[ch]!;
+      const source = ((sR * pR + BETA_MIE_SCATTERING * dM * pM) * sun_h[ch]! + (sR + BETA_MIE_SCATTERING * dM) * MULTIPLE[ch]!) / (sR + BETA_MIE_EXTINCTION * dM);
       light[ch]! += source * (before[ch]! - now[ch]!);
     }
     before = now;

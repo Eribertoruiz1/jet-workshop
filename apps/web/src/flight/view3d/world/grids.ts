@@ -77,3 +77,38 @@ export function nestedRings(innerHalf_m: number, cells: number, levels: number):
   }
   return out;
 }
+
+/**
+ * A grid for one side of the ranges: from x0 to x1 along the route and from
+ * zFrom to zTo away from its axis, on the right (side 1) or on the left
+ * (side -1), in square cells. The heights come later, from the relief.
+ */
+export function strip(x0: number, x1: number, zFrom: number, zTo: number, cell: number, side: 1 | -1): GridArrays {
+  const nx = Math.round((x1 - x0) / cell);
+  const nz = Math.round((zTo - zFrom) / cell);
+  if (!(nx > 0) || !(nz > 0)) throw new RangeError("the strip needs at least one cell each way");
+  const positions = new Float32Array((nx + 1) * (nz + 1) * 3);
+  for (let j = 0; j <= nz; j++) {
+    for (let i = 0; i <= nx; i++) {
+      const k = (j * (nx + 1) + i) * 3;
+      positions[k] = x0 + i * cell;
+      positions[k + 1] = 0;
+      positions[k + 2] = side * (zFrom + j * cell);
+    }
+  }
+  const indices = new Uint32Array(nx * nz * 6);
+  let o = 0;
+  for (let j = 0; j < nz; j++) {
+    for (let i = 0; i < nx; i++) {
+      const a = j * (nx + 1) + i;
+      const b = a + 1;
+      const c = a + nx + 1;
+      const d = c + 1;
+      // Counter-clockwise seen from above on either side.
+      if (side > 0) indices.set([a, c, b, b, c, d], o);
+      else indices.set([a, b, c, b, d, c], o);
+      o += 6;
+    }
+  }
+  return { positions, indices };
+}
