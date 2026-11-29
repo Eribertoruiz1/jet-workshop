@@ -347,7 +347,7 @@ void main() {
       if (inside > 0.0) {
         float joint = 1.0 - 0.055 * max(stripes(q.x / 7.5, 0.012), stripes(q.y / 7.5, 0.012));
         // No two slabs alike, and the stains of years of engines and tyres.
-        float each = 0.93 + 0.14 * hash(floor(q / 7.5) + 3.0);
+        float each = 0.975 + 0.05 * hash(floor(q / 7.5) + 3.0);
         float stain = 1.0 - 0.07 * smoothstep(0.66, 0.9, pnoise(fine / 2.0 + 40.0, 32.0)) - 0.05 * smoothstep(0.55, 0.85, pnoise(mid / 8.0 + 3.0, 512.0));
         float tone = each * stain * (0.9 + 0.2 * pnoise(mid / 32.0 + 11.0, 128.0));
         float grit = 0.92 + 0.16 * pnoise(fine * 8.0 + 5.0, 512.0) * (1.0 - smoothstep(0.05, 0.3, px));

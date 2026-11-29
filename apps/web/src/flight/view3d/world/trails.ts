@@ -72,7 +72,7 @@ varying vec3 vTrail;
 uniform vec3 uColour;
 void main() {
   float across = 1.0 - vTrail.x * vTrail.x;
-  float alpha = vTrail.z * across * across * smoothstep(0.0, 0.012, vTrail.y) * (1.0 - smoothstep(0.35, 1.0, vTrail.y)) * 0.85;
+  float alpha = vTrail.z * across * across * smoothstep(0.0, 0.004, vTrail.y) * (1.0 - smoothstep(0.15, 0.85, vTrail.y)) * 0.7;
   gl_FragColor = vec4(uColour, alpha);
 }
 `;

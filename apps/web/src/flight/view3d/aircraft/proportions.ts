@@ -78,8 +78,8 @@ export const DRESSING = {
     sleeve: 1.006,
     waist: 0.94,
     lip: 0.97,
-    /** Dark inside, up to this depth ahead of the exit, in L */
-    depth_L: 0.12,
+    /** Dark inside, up to this depth ahead of the exit, in L: it stops just behind the body's flat base, which would show otherwise */
+    depth_L: 0.046,
     insideRadius_D: 0.36,
   },
 

@@ -682,6 +682,7 @@ body.flight-body {
 
 .flight-hud-name {
   font-size: 13.5px;
+  font-weight: 700;
 }
 
 .flight-hud-big {

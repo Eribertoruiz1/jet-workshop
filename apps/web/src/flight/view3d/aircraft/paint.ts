@@ -251,7 +251,7 @@ function paintWing(c: PaintColours): Layer {
   const ribs: number[] = [];
   for (let i = 0; i <= 10; i++) ribs.push(i / 10);
   // A flat sheet shows every difference between panels at once: the wing's panels are long, and close to each other in finish.
-  panels(l, chords, ribs, c.aluminium, rand, [0.36, PANEL_ROUGHNESS[1]]);
+  panels(l, chords, ribs, c.aluminium, rand, [0.28, 0.4]);
   streaks(l, rand, 700, true);
   const segs: [number, number, number, number][] = [];
   for (const x of chords.slice(1, -1)) segs.push([x, 0, x, 1]);
