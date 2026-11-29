@@ -5,11 +5,23 @@
  * does the PM to audit (brief 008, "Modo foto").
  */
 
+import type { TestedWingId } from "@jet-workshop/physics";
 import { DT, initialState, step, type Aircraft, type FlightState } from "@jet-workshop/physics/flight";
-import type { Design } from "../Hangar.tsx";
-import { SCENARIO } from "../scenario.ts";
-import { GATE1, type FlightScript } from "./scripts.ts";
-import { rigidChase, type CameraShot } from "./stage.ts";
+import { defaultDesign, type Design } from "../Hangar.tsx";
+import { LANDING_RUNWAY_START_M, SCENARIO } from "../scenario.ts";
+import type { AircraftLayout } from "./aircraft/parts.ts";
+import { HANGAR, type CameraPose } from "./camera.ts";
+import { CRUISE, DIVE, GATE1, crossing, type FlightScript } from "./scripts.ts";
+import type { SceneFrame } from "./stage.ts";
+import { flightCamera, flightFrame, hangarFrame, viewStart, viewStep, type CameraKind, type ViewState } from "./view.ts";
+import type { RunwayBox } from "./world/layout.ts";
+
+export interface ShotContext {
+  readonly aircraft: Aircraft;
+  readonly layout: AircraftLayout;
+  readonly runways: readonly RunwayBox[];
+  readonly params: URLSearchParams;
+}
 
 export interface Shot {
   readonly design: Design;
@@ -18,7 +30,11 @@ export interface Shot {
   readonly time_s?: number;
   /** Risk test only: moves the state somewhere the script does not reach, to look at the scene there. */
   readonly place?: (s: FlightState, params: URLSearchParams) => FlightState;
-  readonly camera: (ac: Aircraft) => CameraShot;
+  /** The camera of a flight shot: one of the page's cameras, or a fixed one given relative to the aircraft's point. */
+  readonly camera?: CameraKind | ((ctx: ShotContext, s: FlightState) => CameraPose);
+  /** A hangar shot: the aircraft on the apron, turned and seen from an elevation. */
+  readonly hangar?: { readonly yawDeg: number; readonly elevationDeg?: number };
+  readonly modelLayer?: boolean;
   /** Draws the stand-in probes of the risk test. */
   readonly probes?: boolean;
 }
@@ -28,40 +44,72 @@ const num = (p: URLSearchParams, key: string, fallback: number): number => {
   return p.has(key) && Number.isFinite(v) ? v : fallback;
 };
 
-const lowAlong: Shot["camera"] = (ac) => ({ offset: [-1.2 * ac.bodyLength_m, 0.35 * ac.bodyLength_m, 0.45 * ac.bodyLength_m], target: [4 * ac.bodyLength_m, 0.1 * ac.bodyLength_m, 0], fovDeg: 50 });
+/** A camera fixed to the aircraft's point: offsets in body lengths. */
+const fixed =
+  (offset: readonly [number, number, number], target: readonly [number, number, number], fovDeg: number) =>
+  (ctx: ShotContext, s: FlightState): CameraPose => {
+    const L = ctx.layout.length_m;
+    return { position: [s.x + offset[0] * L, Math.max(s.h + offset[1] * L, 1.2), offset[2] * L], target: [s.x + target[0] * L, s.h + target[1] * L, target[2] * L], fovDeg };
+  };
+
+const lowAlong = fixed([-1.2, 0.35, 0.45], [4, 0.1, 0], 50);
+const withWing = (wing: TestedWingId): Design => ({ ...defaultDesign, wing });
+/** The whole first flight, from the first runway to the second. Its marks (apps/web/test/flight/scripts3d.test.ts): lift-off at 27.3 s, level at 104 s, descent from 297 s, touchdown at 543.09 s. */
+const CROSSING = crossing(LANDING_RUNWAY_START_M);
+const threeQuarter = fixed([-1.6, 0.25, -1.9], [0.2, 0.12, 0], 42);
 
 export const SHOTS: Record<string, Shot> = {
-  // Risk test, with a box for the aircraft.
-  "risk-start": { design: GATE1.design, camera: (ac) => rigidChase(ac.bodyLength_m), probes: true },
-  "risk-climb": { design: GATE1.design, script: GATE1, time_s: 30, camera: (ac) => rigidChase(ac.bodyLength_m), probes: true },
-  // The aircraft standing `x` metres along the route (default: on the second runway), moved by `dx` more.
-  "risk-far": {
-    design: GATE1.design,
-    place: (s, p) => ({ ...s, x: num(p, "x", 60100) + num(p, "dx", 0) }),
-    camera: lowAlong,
-    probes: true,
-  },
-  // Looking along the runway from 2 m and down at it from 12 km, with the probes far away.
+  // The hangar: each wing, from three sides.
+  "hangar-35-front": { design: withWing("35"), hangar: { yawDeg: HANGAR.startYawDeg } },
+  "hangar-35-side": { design: withWing("35"), hangar: { yawDeg: 95, elevationDeg: 6 } },
+  "hangar-35-rear": { design: withWing("35"), hangar: { yawDeg: 215, elevationDeg: 16 } },
+  "hangar-47-front": { design: withWing("47"), hangar: { yawDeg: 55, elevationDeg: 22 } },
+  "hangar-47-side": { design: withWing("47"), hangar: { yawDeg: 90, elevationDeg: 5 } },
+  "hangar-47-rear": { design: withWing("47"), hangar: { yawDeg: 230, elevationDeg: 12 } },
+  "hangar-10-front": { design: withWing("10.8"), hangar: { yawDeg: 20, elevationDeg: 8 } },
+  "hangar-10-side": { design: withWing("10.8"), hangar: { yawDeg: 100, elevationDeg: 30 } },
+  "hangar-10-rear": { design: withWing("10.8"), hangar: { yawDeg: 200, elevationDeg: 10 } },
+  "hangar-model": { design: withWing("35"), hangar: { yawDeg: HANGAR.startYawDeg, elevationDeg: 14 }, modelLayer: true },
+
+  // The first flight, from the first runway to the second.
+  "flight-start": { design: CROSSING.design, script: CROSSING, time_s: 0, camera: "chase" },
+  "flight-roll": { design: CROSSING.design, script: CROSSING, time_s: 19, camera: "chase" },
+  "flight-liftoff": { design: CROSSING.design, script: CROSSING, time_s: 28.6, camera: threeQuarter },
+  "flight-climb": { design: CROSSING.design, script: CROSSING, time_s: 62, camera: "chase" },
+  "flight-approach": { design: CROSSING.design, script: CROSSING, time_s: 524, camera: "chase" },
+  "flight-touchdown": { design: CROSSING.design, script: CROSSING, time_s: 543, camera: threeQuarter },
+  "flight-tower": { design: CROSSING.design, script: CROSSING, time_s: 31, camera: "tower" },
+  // The gate-1 aircraft: the cruise at 10 km and the pass through Mach 1.
+  "flight-cruise": { design: CRUISE.design, script: CRUISE, time_s: 240, camera: "chase" },
+  "flight-mach1": { design: GATE1.design, script: GATE1, time_s: 57.5, camera: threeQuarter },
+  // A flight that ends on the ground beyond the runway.
+  "flight-failure": { design: DIVE.design, script: DIVE, time_s: 56.6, camera: "chase" },
+
+  // Risk test: the same views as with the box, kept to check the floating origin and the depth buffer.
+  "risk-far": { design: GATE1.design, place: (s, p) => ({ ...s, x: num(p, "x", 60100) + num(p, "dx", 0) }), camera: lowAlong, probes: true },
   "risk-low": { design: GATE1.design, place: (s, p) => ({ ...s, x: num(p, "x", 150) }), camera: lowAlong, probes: true },
-  "risk-high": {
-    design: GATE1.design,
-    place: (s, p) => ({ ...s, phase: "air", x: num(p, "x", 1500), h: num(p, "h", 12000), vx: 250 }),
-    camera: (ac) => ({ offset: [-1.5 * ac.bodyLength_m, 3 * ac.bodyLength_m, 0], target: [0.5 * ac.bodyLength_m, -4 * ac.bodyLength_m, 0], fovDeg: 22 }),
-    probes: true,
-  },
-  "risk-horizon": {
-    design: GATE1.design,
-    place: (s, p) => ({ ...s, phase: "air", x: num(p, "x", 20000), h: num(p, "h", 3000), vx: 250 }),
-    camera: (ac) => ({ offset: [-3 * ac.bodyLength_m, 1.0 * ac.bodyLength_m, 1.5 * ac.bodyLength_m], target: [30 * ac.bodyLength_m, -1.5 * ac.bodyLength_m, -4 * ac.bodyLength_m], fovDeg: 40 }),
-    probes: true,
-  },
+  "risk-high": { design: GATE1.design, place: (s, p) => ({ ...s, phase: "air", x: num(p, "x", 1500), h: num(p, "h", 12000), vx: 250 }), camera: fixed([-1.5, 3, 0], [0.5, -4, 0], 22), probes: true },
+  "risk-horizon": { design: GATE1.design, place: (s, p) => ({ ...s, phase: "air", x: num(p, "x", 20000), h: num(p, "h", 3000), vx: 250 }), camera: fixed([-3, 1, 1.5], [30, -1.5, -4], 40), probes: true },
 };
 
-/** Flies a script from the start to an instant. The model's own steps, nothing else. */
-export function flyTo(ac: Aircraft, fuel_kg: number, script: FlightScript | undefined, time_s: number): FlightState {
-  let s = initialState(ac, fuel_kg, SCENARIO);
-  if (!script) return s;
+/** Flies a script from the start to an instant, with the view following. The model's own steps, nothing else. */
+export function fly(ac: Aircraft, fuel_kg: number, script: FlightScript | undefined, time_s: number): { state: FlightState; view: ViewState } {
+  let state = initialState(ac, fuel_kg, SCENARIO);
+  let view = viewStart;
+  if (!script) return { state, view };
   const steps = Math.round(time_s / DT);
-  for (let i = 0; i < steps && !s.outcome; i++) s = step(s, script.controls(i, s, ac), ac, DT);
-  return s;
+  for (let i = 0; i < steps && !state.outcome; i++) {
+    state = step(state, script.controls(i, state, ac), ac, DT);
+    view = viewStep(view, state, DT);
+  }
+  return { state, view };
+}
+
+/** The frame of a shot. */
+export function shotFrame(shot: Shot, ctx: ShotContext, fuel_kg: number): { frame: SceneFrame; state: FlightState | null } {
+  if (shot.hangar) return { frame: hangarFrame(ctx.layout, shot.hangar.yawDeg, shot.hangar.elevationDeg ?? HANGAR.elevationDeg, shot.modelLayer === true), state: null };
+  const flown = fly(ctx.aircraft, fuel_kg, shot.script, shot.time_s ?? 0);
+  const state = shot.place ? shot.place(flown.state, ctx.params) : flown.state;
+  const camera = typeof shot.camera === "function" ? shot.camera(ctx, state) : flightCamera(state, flown.view, ctx.layout, ctx.runways, { camera: shot.camera ?? "chase" });
+  return { frame: flightFrame(state, camera, shot.modelLayer === true), state };
 }

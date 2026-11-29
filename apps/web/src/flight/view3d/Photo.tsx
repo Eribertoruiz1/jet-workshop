@@ -1,47 +1,70 @@
 import { useEffect, useRef } from "react";
-import type { TestedWingId } from "@jet-workshop/physics";
 import { observe, type Aircraft } from "@jet-workshop/physics/flight";
-import { fuelLoad } from "../Hangar.tsx";
+import { fuelLoad, type Design } from "../Hangar.tsx";
 import { SCENARIO } from "../scenario.ts";
+import { paintReady } from "./aircraft/paint.ts";
 import { publish } from "./dev.ts";
-import { SHOTS, flyTo } from "./photo.ts";
-import { createStage } from "./stage.ts";
-import type { DepthMode } from "./renderer.ts";
+import { SHOTS, shotFrame } from "./photo.ts";
+import type { DepthMode, ToneCurve } from "./renderer.ts";
+import { createStage, type Stage } from "./stage.ts";
+import { runwayBoxes } from "./world/layout.ts";
 
 /**
  * One frame of a named shot, filling the window. Development only. When the
  * frame is on screen, the page says so (`data-scene="ready"` on the root
  * element), so a capture never fires on a blank page.
  */
-export function Photo({ name, build }: { name: string; build: (design: { wing: TestedWingId; area_m2: number; fuel_kg: number; thrust_N: number }) => Aircraft | null }) {
+export function Photo({ name, build }: { name: string; build: (design: Design) => Aircraft | null }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = canvasRef.current;
     const shot = SHOTS[name];
     const params = new URLSearchParams(window.location.search);
-    if (!canvas || !shot) {
-      publish({ error: `no shot named ${name}` });
+    let stage: Stage | null = null;
+    let cancelled = false;
+    const fail = (error: string): void => {
+      publish({ error });
       document.documentElement.dataset.scene = "error";
+    };
+    if (!canvas || !shot) {
+      fail(`no shot named ${name}`);
       return;
     }
     const aircraft = build(shot.design);
     if (!aircraft) {
-      publish({ error: "no aircraft" });
-      document.documentElement.dataset.scene = "error";
+      fail("no aircraft");
       return;
     }
-    const depth = params.get("depth") === "standard" ? ("standard" as DepthMode) : ("reversed" as DepthMode);
-    const stage = createStage(canvas, SCENARIO, { depth, preserve: true, probes: shot.probes === true && !params.has("plain"), plain: params.has("plain") });
-    stage.resize(window.innerWidth, window.innerHeight, 1);
-    stage.setAircraft(aircraft);
-    let state = flyTo(aircraft, fuelLoad(shot.design, aircraft), shot.script, shot.time_s ?? 0);
-    if (shot.place) state = shot.place(state, params);
-    stage.drawFlight(state, shot.camera(aircraft));
-    const o = observe(state, aircraft);
-    publish({ shot: name, info: stage.info, stats: stage.stats(), state: { t: state.t, x: state.x, h: state.h, theta: state.theta, mach: o.mach, speed_m_s: o.speed_m_s } });
-    document.documentElement.dataset.scene = "ready";
+    void paintReady().then(() => {
+      if (cancelled) return;
+      try {
+        const depth: DepthMode = params.get("depth") === "standard" ? "standard" : "reversed";
+        const tone = params.get("tone") as ToneCurve | null;
+        const exposure = Number(params.get("exposure"));
+        stage = createStage(canvas, SCENARIO, {
+          depth,
+          preserve: true,
+          probes: shot.probes === true && !params.has("plain"),
+          plain: params.has("plain"),
+          ...(tone ? { tone } : {}),
+          ...(exposure > 0 ? { exposure } : {}),
+        });
+        stage.resize(window.innerWidth, window.innerHeight, 1);
+        stage.setAircraft(aircraft);
+        const layout = stage.layout();
+        if (!layout) throw new Error("no layout");
+        const { frame, state } = shotFrame(shot, { aircraft, layout, runways: runwayBoxes(SCENARIO), params }, fuelLoad(shot.design, aircraft));
+        stage.draw(frame);
+        const o = state ? observe(state, aircraft) : null;
+        publish({ shot: name, info: stage.info, stats: stage.stats(), state: state && o ? { t: state.t, x: state.x, h: state.h, theta: state.theta, mach: o.mach, speed_m_s: o.speed_m_s, phase: state.phase } : null });
+        document.documentElement.dataset.scene = "ready";
+      } catch (e) {
+        fail(e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e));
+      }
+    });
     return () => {
-      stage.dispose();
+      cancelled = true;
+      stage?.dispose();
       delete document.documentElement.dataset.scene;
     };
   }, [name, build]);

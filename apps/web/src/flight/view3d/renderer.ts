@@ -21,7 +21,9 @@
  */
 
 import {
+  ACESFilmicToneMapping,
   AgXToneMapping,
+  NeutralToneMapping,
   DepthTexture,
   FloatType,
   HalfFloatType,
@@ -42,12 +44,15 @@ import {
 } from "three";
 
 export type DepthMode = "reversed" | "standard";
+/** The tone curve of the output pass. */
+export type ToneCurve = "agx" | "aces" | "neutral";
 
 export interface GfxOptions {
   /** Depth buffer: reversed floating point (the default) or the ordinary one, kept to compare them. */
   readonly depth?: DepthMode;
   /** Keep the drawn frame readable after it is shown (photo mode reads it back). */
   readonly preserve?: boolean;
+  readonly tone?: ToneCurve;
   /** Largest device pixel ratio drawn. */
   readonly maxPixelRatio?: number;
 }
@@ -143,6 +148,7 @@ export function createGfx(canvas: HTMLCanvasElement, options: GfxOptions = {}): 
   renderer.info.autoReset = false;
   renderer.shadowMap.enabled = false;
 
+  const tone = options.tone === "agx" ? AgXToneMapping : options.tone === "neutral" ? NeutralToneMapping : ACESFilmicToneMapping;
   const samples = Math.min(4, renderer.capabilities.maxSamples);
   const target = new WebGLRenderTarget(4, 4, {
     type: HalfFloatType,
@@ -203,7 +209,7 @@ export function createGfx(canvas: HTMLCanvasElement, options: GfxOptions = {}): 
       renderer.clear(true, true, false);
       renderer.render(scene, camera);
       renderer.setRenderTarget(null);
-      renderer.toneMapping = AgXToneMapping;
+      renderer.toneMapping = tone;
       renderer.toneMappingExposure = gfx.exposure;
       renderer.render(outputScene, outputCamera);
       const r = renderer.info;

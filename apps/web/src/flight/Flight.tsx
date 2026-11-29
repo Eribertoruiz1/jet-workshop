@@ -9,7 +9,10 @@ import { publish } from "./view3d/dev.ts";
 import { blend } from "./view3d/pose.ts";
 import { webgl2Available } from "./view3d/renderer.ts";
 import type { FlightScript } from "./view3d/scripts.ts";
-import { createStage, rigidChase, type Stage } from "./view3d/stage.ts";
+import { paintReady } from "./view3d/aircraft/paint.ts";
+import { createStage, type Stage } from "./view3d/stage.ts";
+import { flightCamera, flightFrame, viewBlend, viewStart, viewStep } from "./view3d/view.ts";
+import { runwayBoxes } from "./view3d/world/layout.ts";
 
 /** Longest real time integrated in one frame, s; longer frames run the flight slower instead of jumping. */
 export const MAX_FRAME_S = 0.1;
@@ -50,7 +53,8 @@ export function Flight({ lang, aircraft, start, onEnd, onHangar, script }: { lan
   const stageRef = useRef<Stage | null>(null);
   const [view3d] = useState<boolean>(() => webgl2Available());
   const wrapRef = useRef<HTMLDivElement>(null);
-  const sim = useRef({ prev: start, cur: start, acc: 0, last: null as number | null, steps: 0 });
+  const sim = useRef({ prev: start, cur: start, acc: 0, last: null as number | null, steps: 0, viewPrev: viewStart, viewCur: viewStart });
+  const runways = useMemo(() => runwayBoxes(start.scenario), [start.scenario]);
   const input = useRef({ throttle: 0, touchPitch: 0, keys: new Set<string>() });
   const pausedRef = useRef(false);
   const langRef = useRef(lang);
@@ -101,15 +105,21 @@ export function Flight({ lang, aircraft, start, onEnd, onHangar, script }: { lan
   useEffect(() => {
     const canvas = canvas3dRef.current;
     if (!view3d || !canvas) return;
-    const stage = createStage(canvas, start.scenario, { probes: script !== undefined });
-    stage.setAircraft(aircraft);
-    const { w, h, dpr } = size.current;
-    stage.resize(w, h, dpr);
-    stageRef.current = stage;
-    publish({ info: stage.info });
+    let stage: Stage | null = null;
+    let cancelled = false;
+    void paintReady().then(() => {
+      if (cancelled) return;
+      stage = createStage(canvas, start.scenario);
+      stage.setAircraft(aircraft);
+      const { w, h, dpr } = size.current;
+      stage.resize(w, h, dpr);
+      stageRef.current = stage;
+      publish({ info: stage.info });
+    });
     return () => {
+      cancelled = true;
       stageRef.current = null;
-      stage.dispose();
+      stage?.dispose();
     };
   }, [view3d, aircraft, start.scenario, script]);
 
@@ -171,6 +181,8 @@ export function Flight({ lang, aircraft, start, onEnd, onHangar, script }: { lan
           if (script) c = script.controls(s.steps, s.cur, aircraft);
           s.prev = s.cur;
           s.cur = step(s.cur, c, aircraft, DT);
+          s.viewPrev = s.viewCur;
+          s.viewCur = viewStep(s.viewCur, s.cur, DT);
           s.acc -= DT;
           s.steps++;
           if (script && s.steps % 120 === 0) {
@@ -183,8 +195,10 @@ export function Flight({ lang, aircraft, start, onEnd, onHangar, script }: { lan
       const a = Math.min(1, s.acc / DT);
       const o = observe(s.cur, aircraft);
       const stage = stageRef.current;
-      if (stage) {
-        stage.drawFlight(blend(s.prev, s.cur, a), rigidChase(aircraft.bodyLength_m));
+      const layout = stage?.layout();
+      if (stage && layout) {
+        const drawn = blend(s.prev, s.cur, a);
+        stage.draw(flightFrame(drawn, flightCamera(drawn, viewBlend(s.viewPrev, s.viewCur, a), layout, runways, { camera: "chase" })));
         publish({ frame: { now, steps: s.steps, stats: stage.stats() } });
       }
       const ctx = stage ? null : canvasRef.current?.getContext("2d");
@@ -215,7 +229,7 @@ export function Flight({ lang, aircraft, start, onEnd, onHangar, script }: { lan
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
     // The loop is built once per flight; inputs, language and the end callback are read from refs.
-  }, [aircraft, prof, setPause, script]);
+  }, [aircraft, prof, setPause, script, runways]);
 
   // Touch: throttle lever on the left, pitch zone on the right.
   const lever = (e: ReactPointerEvent<HTMLDivElement>): void => {

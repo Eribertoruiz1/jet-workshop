@@ -1,18 +1,45 @@
 /**
  * The stage: the scene of the flight page, assembled once and drawn every
- * frame from the state of the flight model.
+ * frame from a description of that frame (where the aircraft is, where the
+ * camera is). The same stage serves the hangar and the flight.
  *
- * It reads the state and never changes it (brief 008, decision 1). The
- * aircraft is drawn at the origin of the frame the GPU works in, and the
- * world is shifted around it (pose.ts).
+ * It reads and never writes back: nothing here reaches the flight model
+ * (brief 008, decision 1). The aircraft is drawn at the origin of the frame
+ * the GPU works in, and the world is shifted around it (pose.ts).
  */
 
-import { AmbientLight, BoxGeometry, Color, DirectionalLight, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera, Scene, Vector3 } from "three";
+import {
+  BoxGeometry,
+  Color,
+  DirectionalLight,
+  Group,
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  OrthographicCamera,
+  PCFShadowMap,
+  PerspectiveCamera,
+  Quaternion,
+  RGBAFormat,
+  Scene,
+  UnsignedByteType,
+  Vector3,
+  WebGLRenderTarget,
+} from "three";
+import { BIELAT_BODY } from "@jet-workshop/physics";
 import type { Aircraft, Scenario } from "@jet-workshop/physics/flight";
-import { floatingOrigin, poseOf, toRender, type PlanarState, type V3 } from "./pose.ts";
-import { createGfx, type DepthMode, type FrameStats, type Gfx, type GfxInfo } from "./renderer.ts";
-import { createGround, type Ground } from "./world/ground.ts";
+import { SHADOW_LAYER, buildAircraftModel, createAircraftMaterials, disposeAircraftMaterials, type AircraftMaterials, type AircraftModel } from "./aircraft/model.ts";
+import { createPaint, type Paint } from "./aircraft/paint.ts";
+import type { AircraftLayout } from "./aircraft/parts.ts";
+import type { CameraPose } from "./camera.ts";
+import { floatingOrigin, toRender, type Quat, type V3 } from "./pose.ts";
+import { createGfx, type DepthMode, type FrameStats, type Gfx, type GfxInfo, type ToneCurve } from "./renderer.ts";
+import { sunlight } from "./world/atmosphere.ts";
+import { SHADOW_MASK_SIZE, createGround, type Ground, type GroundShadow } from "./world/ground.ts";
 import { runwayBoxes } from "./world/layout.ts";
+import { createSky, type Sky } from "./world/sky.ts";
 
 const DEG = Math.PI / 180;
 
@@ -32,6 +59,8 @@ export const SCENE_COLOURS = {
 export const SUN_ELEVATION = 30 * DEG;
 /** Sun azimuth measured from the route's direction towards the right, rad: behind and to the left of the route. */
 export const SUN_AZIMUTH = -135 * DEG;
+/** Exposure of the tone curve: places the sunlit desert on screen. Set by eye. */
+export const EXPOSURE = 0.26;
 
 /** Unit vector from the scene towards the sun. */
 export function sunDirection(elevation = SUN_ELEVATION, azimuth = SUN_AZIMUTH): V3 {
@@ -39,18 +68,23 @@ export function sunDirection(elevation = SUN_ELEVATION, azimuth = SUN_AZIMUTH): 
   return [c * Math.cos(azimuth), Math.sin(elevation), c * Math.sin(azimuth)];
 }
 
-export interface CameraShot {
-  /** Camera position relative to the aircraft's point, m, in scene axes */
-  readonly offset: V3;
-  /** Point looked at, relative to the aircraft's point, m */
-  readonly target: V3;
-  /** Vertical field of view, degrees */
-  readonly fovDeg: number;
+/** One frame, in world metres. */
+export interface SceneFrame {
+  readonly aircraft: { readonly position: V3; readonly quaternion: Quat };
+  readonly camera: CameraPose;
+  /** Gear: 0 up, 1 down */
+  readonly gear: number;
+  /** The pilot is aboard */
+  readonly crew: boolean;
+  /** The "what the model computes" layer */
+  readonly modelLayer: boolean;
 }
 
 export interface StageOptions {
   readonly depth?: DepthMode;
   readonly preserve?: boolean;
+  readonly tone?: ToneCurve;
+  readonly exposure?: number;
   /** Draws the stand-in probes of the risk test (far ridges and the pair of sheets that tests the depth buffer). */
   readonly probes?: boolean;
   /** Switches the ground's procedural detail off (risk test: the same view at two places must be the same picture). */
@@ -60,43 +94,70 @@ export interface StageOptions {
 export interface Stage {
   readonly info: GfxInfo;
   resize(width: number, height: number, pixelRatio: number): void;
+  /** Builds the aircraft; the one before it is released. */
   setAircraft(aircraft: Aircraft): void;
-  /** Draws a frame of the flight: the aircraft at a state of the model, seen by a camera. */
-  drawFlight(state: PlanarState, shot: CameraShot): void;
+  /** The aircraft's measures for cameras, or null before the first aircraft. */
+  layout(): AircraftLayout | null;
+  draw(frame: SceneFrame): void;
   stats(): FrameStats;
   dispose(): void;
 }
 
-/** A rigid camera behind and above the aircraft, about two and a half lengths back. Stand-in until the chase rig. */
-export function rigidChase(length_m: number): CameraShot {
-  return { offset: [-2.5 * length_m, 0.6 * length_m, 0], target: [0.2 * length_m, 0.12 * length_m, 0], fovDeg: 50 };
-}
-
 export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, options: StageOptions = {}): Stage {
-  const gfx: Gfx = createGfx(canvas, { ...(options.depth ? { depth: options.depth } : {}), preserve: options.preserve === true });
-  const scene = new Scene();
-  scene.background = new Color(0.36, 0.55, 0.85);
-  const sun = sunDirection();
+  const gfx: Gfx = createGfx(canvas, { ...(options.depth ? { depth: options.depth } : {}), ...(options.tone ? { tone: options.tone } : {}), preserve: options.preserve === true });
+  gfx.exposure = options.exposure ?? EXPOSURE;
+  const renderer = gfx.renderer;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = PCFShadowMap;
 
+  const scene = new Scene();
+  const sun = sunDirection();
+  const sunVector = new Vector3(sun[0], sun[1], sun[2]);
   const camera = new PerspectiveCamera(50, 16 / 9, 0.5, 1.2e6);
-  const light = new DirectionalLight(0xffffff, 3);
-  light.position.set(sun[0], sun[1], sun[2]);
-  scene.add(light, light.target, new AmbientLight(0xbfd4ff, 0.9));
+
+  const sky: Sky = createSky(renderer, sun);
+  scene.add(sky.background);
 
   const runways = runwayBoxes(scenario);
   const ground: Ground = createGround(runways, SCENE_COLOURS, sun, options.plain === true);
   scene.add(ground.object);
 
+  // The sun: the scene's one light. It follows the aircraft, and its shadow map covers the aircraft only (the aircraft's shadow on itself).
+  const light = new DirectionalLight(0xffffff, 1);
+  light.castShadow = true;
+  light.shadow.mapSize.set(2048, 2048);
+  light.shadow.bias = -0.0004;
+  light.shadow.normalBias = 0.012;
+  scene.add(light, light.target);
+
+  // The aircraft's shadow on the ground: its outline seen from the sun, which the ground shader reads.
+  const mask = new WebGLRenderTarget(SHADOW_MASK_SIZE, SHADOW_MASK_SIZE, {
+    format: RGBAFormat,
+    type: UnsignedByteType,
+    depthBuffer: false,
+    stencilBuffer: false,
+    generateMipmaps: true,
+    minFilter: LinearMipmapLinearFilter,
+    magFilter: LinearFilter,
+  });
+  const maskCamera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
+  maskCamera.layers.set(SHADOW_LAYER);
+  const maskMaterial = new MeshBasicMaterial({ color: 0xffffff });
+  const black = new Color(0, 0, 0);
+  const saved = new Color();
+  const maskRight = new Vector3();
+  const maskUp = new Vector3();
+
   // The world: everything with a fixed place on the range. Shifted every frame by the floating origin.
   const world = new Group();
   scene.add(world);
-  const disposables: { dispose(): void }[] = [];
+  const disposables: { dispose(): void }[] = [maskMaterial];
 
   if (options.probes) {
     const rock = new MeshStandardMaterial({ color: SCENE_COLOURS.rock, roughness: 1 });
     const box = new BoxGeometry(1, 1, 1);
     disposables.push(rock, box);
-    // Stand-in ridges: 20 km and 60 km to each side, and a far wall 150 km ahead of the first runway.
+    // Stand-in ridges: 22 km and 60 km to each side, and a far wall 150 km ahead of the first runway.
     for (const side of [-1, 1]) {
       for (let i = -4; i <= 12; i++) {
         const near = new Mesh(box, rock);
@@ -123,24 +184,19 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
     backSheet.scale.set(1, 1800, 6000);
     backSheet.position.set(80060, 900, -9000);
     world.add(frontSheet, backSheet);
-    // Contact probe: a slab resting on the runway 400 m ahead, its underside 5 cm above the asphalt.
-    const slab = new Mesh(box, red);
-    slab.scale.set(6, 0.4, 6);
-    slab.position.set(400, 0.25, 12);
-    world.add(slab);
   }
 
-  // The aircraft, at the origin of the frame. A box until the real geometry.
+  // The aircraft, at the origin of the frame.
+  const fineness = BIELAT_BODY.lengthIn / BIELAT_BODY.diameterIn;
+  const paint: Paint = createPaint(SCENE_COLOURS, fineness, gfx.info.maxAnisotropy);
+  const materials: AircraftMaterials = createAircraftMaterials(paint, SCENE_COLOURS);
   const craft = new Group();
   scene.add(craft);
-  const skin = new MeshStandardMaterial({ color: SCENE_COLOURS.aluminium, metalness: 0.2, roughness: 0.5 });
-  const unit = new BoxGeometry(1, 1, 1);
-  disposables.push(skin, unit);
-  const body = new Mesh(unit, skin);
-  const wing = new Mesh(unit, skin);
-  craft.add(body, wing);
+  let model: AircraftModel | null = null;
 
   const lookAt = new Vector3();
+  const centre = new Vector3();
+  const attitude = new Quaternion();
   let aspect = 16 / 9;
 
   return {
@@ -150,25 +206,87 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
       aspect = width / Math.max(1, height);
     },
     setAircraft(ac) {
-      const d = ac.bodyDiameter_m;
-      const axis = 1.5 * d; // height of the body axis above the wheels' contact point; stand-in
-      body.scale.set(ac.bodyLength_m, d, d);
-      body.position.set(0.5 * ac.bodyLength_m - 0.6 * ac.bodyLength_m, axis, 0);
-      wing.scale.set(ac.rootChord_m * 0.6, 0.04 * ac.rootChord_m, ac.span_m);
-      wing.position.set(-0.1 * ac.bodyLength_m, axis, 0);
+      if (model) {
+        craft.remove(model.object);
+        model.dispose();
+      }
+      model = buildAircraftModel(ac, materials);
+      craft.add(model.object);
     },
-    drawFlight(state, shot) {
-      const pose = poseOf(state);
-      const origin = floatingOrigin(pose.position);
-      const at = toRender(pose.position, origin);
+    layout: () => model?.layout ?? null,
+    draw(frame) {
+      const origin = floatingOrigin(frame.aircraft.position);
+      const at = toRender(frame.aircraft.position, origin);
+      const q = frame.aircraft.quaternion;
+      attitude.set(q[0], q[1], q[2], q[3]);
       craft.position.set(at[0], at[1], at[2]);
-      craft.quaternion.set(pose.quaternion[0], pose.quaternion[1], pose.quaternion[2], pose.quaternion[3]);
+      craft.quaternion.copy(attitude);
       world.position.set(-origin[0], -origin[1], -origin[2]);
-      ground.update(origin);
-      camera.fov = shot.fovDeg;
+      const eye = toRender(frame.camera.position, origin);
+      const target = toRender(frame.camera.target, origin);
+
+      let shadow: GroundShadow | null = null;
+      if (model) {
+        model.setGear(frame.gear);
+        model.setCrew(frame.crew);
+        model.setModelLayer(frame.modelLayer);
+        const lay = model.layout;
+        centre.set(lay.centre[0], lay.centre[1], lay.centre[2]).applyQuaternion(attitude).add(craft.position);
+        const radius = lay.radius_m * 1.15;
+        // The sun's light, with the colour the air leaves it at this height.
+        const e = sunlight(frame.aircraft.position[1], SUN_ELEVATION);
+        const peak = Math.max(e[0], e[1], e[2]);
+        light.color.setRGB(e[0] / peak, e[1] / peak, e[2] / peak);
+        light.intensity = peak;
+        light.target.position.copy(centre);
+        light.position.copy(centre).addScaledVector(sunVector, radius + 10);
+        const sc = light.shadow.camera;
+        sc.left = -radius;
+        sc.right = radius;
+        sc.top = radius;
+        sc.bottom = -radius;
+        sc.near = 1;
+        sc.far = 2 * radius + 20;
+        sc.updateProjectionMatrix();
+        // The outline seen from the sun.
+        const reach = radius * 1.5;
+        maskCamera.left = -reach;
+        maskCamera.right = reach;
+        maskCamera.top = reach;
+        maskCamera.bottom = -reach;
+        maskCamera.near = 1;
+        maskCamera.far = 2 * radius + 20;
+        maskCamera.position.copy(light.position);
+        maskCamera.up.set(0, 1, 0);
+        maskCamera.lookAt(centre);
+        maskCamera.updateProjectionMatrix();
+        maskCamera.updateMatrixWorld(true);
+        maskRight.setFromMatrixColumn(maskCamera.matrixWorld, 0);
+        maskUp.setFromMatrixColumn(maskCamera.matrixWorld, 1);
+        scene.updateMatrixWorld(true);
+        renderer.getClearColor(saved);
+        const alpha = renderer.getClearAlpha();
+        renderer.setClearColor(black, 1);
+        renderer.setRenderTarget(mask);
+        renderer.clear(true, false, false);
+        scene.overrideMaterial = maskMaterial;
+        const shadows = renderer.shadowMap.enabled;
+        renderer.shadowMap.enabled = false;
+        renderer.render(scene, maskCamera);
+        renderer.shadowMap.enabled = shadows;
+        scene.overrideMaterial = null;
+        renderer.setRenderTarget(null);
+        renderer.setClearColor(saved, alpha);
+        shadow = { mask: mask.texture, centre: [centre.x, centre.y, centre.z], right: [maskRight.x, maskRight.y, maskRight.z], up: [maskUp.x, maskUp.y, maskUp.z], radius_m: reach };
+      }
+
+      ground.update(origin, eye, shadow);
+      scene.environment = sky.update(frame.camera.position[1], frame.aircraft.position[1]);
+
+      camera.fov = frame.camera.fovDeg;
       camera.aspect = aspect;
-      camera.position.set(at[0] + shot.offset[0], Math.max(at[1] + shot.offset[1], 1.2 - origin[1]), at[2] + shot.offset[2]);
-      lookAt.set(at[0] + shot.target[0], at[1] + shot.target[1], at[2] + shot.target[2]);
+      camera.position.set(eye[0], eye[1], eye[2]);
+      lookAt.set(target[0], target[1], target[2]);
       camera.up.set(0, 1, 0);
       camera.lookAt(lookAt);
       camera.updateProjectionMatrix();
@@ -176,7 +294,14 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
     },
     stats: () => gfx.stats(),
     dispose() {
+      if (model) model.dispose();
+      disposeAircraftMaterials(materials);
+      paint.dispose();
       ground.dispose();
+      sky.dispose();
+      mask.dispose();
+      light.shadow.map?.dispose();
+      light.dispose();
       for (const d of disposables) d.dispose();
       gfx.dispose();
     },

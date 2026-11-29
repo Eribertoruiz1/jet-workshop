@@ -5,17 +5,17 @@ import { loadTables } from "./data.ts";
 import { Flight } from "./Flight.tsx";
 import { Hangar, defaultDesign, fuelLoad, type Design } from "./Hangar.tsx";
 import { Report } from "./Report.tsx";
-import { SCENARIO } from "./scenario.ts";
+import { LANDING_RUNWAY_START_M, SCENARIO } from "./scenario.ts";
 import { initialLang, t, type Lang } from "./strings.ts";
 import { wingBody } from "./tables.ts";
 import { devParam } from "./view3d/dev.ts";
 import { Photo } from "./view3d/Photo.tsx";
-import { SCRIPTS } from "./view3d/scripts.ts";
+import { scripts } from "./view3d/scripts.ts";
 
 const TABLES = loadTables();
 /** Development only: a named photo (`?photo=`) or a scripted flight (`?script=`). */
 const PHOTO = devParam("photo");
-const SCRIPT = SCRIPTS[devParam("script") ?? ""];
+const SCRIPT = scripts(LANDING_RUNWAY_START_M)[devParam("script") ?? ""];
 
 type Phase = { kind: "hangar" } | { kind: "flight"; start: FlightState; run: number } | { kind: "report"; end: FlightState };
 
