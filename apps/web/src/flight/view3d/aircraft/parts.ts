@@ -162,15 +162,15 @@ function disc(centre: V3, normal: V3, a: V3, b: V3, radius: number, segments = 2
 /** A wheel about a lateral axis: a tyre and its hub, centred at the origin of `frame` (whose `along` is the axle). */
 function wheel(frame: Frame, radius: number, width: number): { tyre: MeshData; hub: MeshData } {
   const w = width / 2;
-  const hub = 0.55 * radius;
+  const hub = DRESSING.gear.hub * radius;
   const tyreProfile: [number, number][] = [
     [-w, hub],
-    [-w, 0.82 * radius],
-    [-0.8 * w, 0.94 * radius],
+    [-w, DRESSING.gear.shoulder * radius],
+    [-0.8 * w, DRESSING.gear.crownEdge * radius],
     [-0.5 * w, radius],
     [0.5 * w, radius],
-    [0.8 * w, 0.94 * radius],
-    [w, 0.82 * radius],
+    [0.8 * w, DRESSING.gear.crownEdge * radius],
+    [w, DRESSING.gear.shoulder * radius],
     [w, hub],
   ];
   const hubProfile: [number, number][] = [
@@ -188,9 +188,9 @@ function wheel(frame: Frame, radius: number, width: number): { tyre: MeshData; h
 function canopyShape(xi: number): { h: number; w: number } {
   const rise = (x: number): number => Math.max(0, Math.sin((Math.PI / 2) * Math.min(1, Math.max(0, x))));
   const fall = (x: number): number => Math.max(0, Math.cos((Math.PI / 2) * Math.min(1, Math.max(0, x))));
-  const peak = 0.36;
+  const peak = DRESSING.canopy.tallestAt;
   const h = xi <= peak ? rise(xi / peak) ** 0.85 : fall((xi - peak) / (1 - peak)) ** 1.3;
-  const wide = 0.4;
+  const wide = DRESSING.canopy.widestAt;
   const w = xi <= wide ? rise(xi / wide) ** 0.6 : fall((xi - wide) / (1 - wide)) ** 0.8;
   return { h, w };
 }
@@ -256,14 +256,14 @@ export function aircraftParts(ac: Aircraft): Part[] {
       const fl: Vertex[] = [];
       for (let j = 0; j <= 8; j++) {
         const z = w * 0.97 * (1 - (2 * j) / 8);
-        fl.push({ p: at(s, Math.sqrt(Math.max(rb * rb - z * z, 0)) + 0.008 * D, z), n: [0, 1, 0], uv: [xi, j / 8] });
+        fl.push({ p: at(s, Math.sqrt(Math.max(rb * rb - z * z, 0)) + c.floorLift_D * D, z), n: [0, 1, 0], uv: [xi, j / 8] });
       }
       floor.push(fl);
     }
     const grid = loftVertices(sections, (i) => at(s0 + (i / ni) * len, 0, 0));
     const glass = new MeshBuilder();
     const frame = new MeshBuilder();
-    const proud = 0.006 * D;
+    const proud = c.frameProud_D * D;
     const lift = (v: Vertex): Vertex => ({ p: [v.p[0] + v.n[0] * proud, v.p[1] + v.n[1] * proud, v.p[2] + v.n[2] * proud], n: v.n, uv: v.uv });
     for (let i = 0; i < ni; i++) {
       for (let j = 0; j < nj; j++) {
@@ -278,12 +278,12 @@ export function aircraftParts(ac: Aircraft): Part[] {
     dressing("canopy-glass", "glass", glass.build());
     dressing("canopy-frame", "skin", frame.build());
     dressing("cockpit", "dark", new MeshBuilder().grid(floor).build());
-    const seatStation = s0 + 0.6 * len;
-    dressing("seat", "dark", box(F, [seatStation, bodyRadius(ac, seatStation) + 0.11 * D, 0], [0.2 * D, 0.24 * D, 0.26 * D]));
-    const pilotStation = s0 + 0.47 * len;
+    const seatStation = s0 + c.seat.at * len;
+    dressing("seat", "dark", box(F, [seatStation, bodyRadius(ac, seatStation) + (c.seat.height_D / 2 - 0.01) * D, 0], [c.seat.length_D * D, c.seat.height_D * D, c.seat.width_D * D]));
+    const pilotStation = s0 + c.pilot.at * len;
     const rbPilot = bodyRadius(ac, pilotStation);
-    dressing("pilot-helmet", "helmet", sphere({ origin: at(pilotStation, rbPilot + 0.2 * D, 0), along: [0, 1, 0], up: [1, 0, 0], side: [0, 0, 1] }, 0.115 * D), { crew: true });
-    dressing("pilot-shoulders", "dark", box(F, [pilotStation + 0.02 * D, rbPilot + 0.05 * D, 0], [0.2 * D, 0.14 * D, 0.4 * D]), { crew: true });
+    dressing("pilot-helmet", "helmet", sphere({ origin: at(pilotStation, rbPilot + c.pilot.helmetHeight_D * D, 0), along: [0, 1, 0], up: [1, 0, 0], side: [0, 0, 1] }, c.pilot.helmetRadius_D * D), { crew: true });
+    dressing("pilot-shoulders", "dark", box(F, [pilotStation, rbPilot + (c.pilot.shouldersHeight_D / 2 - 0.02) * D, 0], [c.pilot.shouldersLength_D * D, c.pilot.shouldersHeight_D * D, c.pilot.shouldersWidth_D * D]), { crew: true });
   }
 
   // Side intakes: a duct that stands proud of the body behind the canopy and sinks back into it, with a half cone in its mouth.
@@ -344,9 +344,9 @@ export function aircraftParts(ac: Aircraft): Part[] {
       "nozzle",
       revolve(
         [
-          [L * (1 - n.overlap_L), R * 1.006],
-          [L, R * 1.006],
-          [L + 0.5 * n.length_L * L, R * 0.94],
+          [L * (1 - n.overlap_L), R * n.sleeve],
+          [L, R * n.sleeve],
+          [L + 0.5 * n.length_L * L, R * n.waist],
           [exit, n.exitRadius_D * D],
         ],
         48,
@@ -355,7 +355,7 @@ export function aircraftParts(ac: Aircraft): Part[] {
     );
     const inner = revolve(
       [
-        [exit, n.exitRadius_D * D * 0.97],
+        [exit, n.exitRadius_D * D * n.lip],
         [exit - n.depth_L * L, n.insideRadius_D * D],
       ],
       48,
@@ -367,7 +367,7 @@ export function aircraftParts(ac: Aircraft): Part[] {
       [
         [exit, n.exitRadius_D * D],
         [exit + 0.0005 * L, n.exitRadius_D * D * 0.985],
-        [exit, n.exitRadius_D * D * 0.97],
+        [exit, n.exitRadius_D * D * n.lip],
       ],
       48,
       F,
@@ -428,12 +428,12 @@ export function aircraftParts(ac: Aircraft): Part[] {
       const leg = hingeY - rn;
       const axle: Frame = { origin: [0, -leg, 0], along: [0, 0, 1], up: [0, 1, 0], side: [1, 0, 0] };
       const w = wheel(axle, rn, g.noseWheelWidth_D * D);
-      const forkGap = (g.noseWheelWidth_D / 2 + 0.03) * D;
+      const forkGap = (g.noseWheelWidth_D / 2 + g.fork.gap_D) * D;
       const fork = merge([
-        box({ origin: [0, 0, 0], along: [1, 0, 0], up: [0, 1, 0], side: [0, 0, 1] }, [0, -leg + 0.55 * rn, forkGap], [0.05 * D, 1.1 * rn, 0.02 * D]),
-        box({ origin: [0, 0, 0], along: [1, 0, 0], up: [0, 1, 0], side: [0, 0, 1] }, [0, -leg + 0.55 * rn, -forkGap], [0.05 * D, 1.1 * rn, 0.02 * D]),
-        box({ origin: [0, 0, 0], along: [1, 0, 0], up: [0, 1, 0], side: [0, 0, 1] }, [0, -leg + 1.1 * rn + 0.01 * D, 0], [0.06 * D, 0.03 * D, 2 * forkGap + 0.02 * D]),
-        tube({ origin: [0, -leg, 0], along: [0, 0, 1], up: [0, 1, 0], side: [1, 0, 0] }, -forkGap, forkGap, 0.015 * D, 10),
+        box({ origin: [0, 0, 0], along: [1, 0, 0], up: [0, 1, 0], side: [0, 0, 1] }, [0, -leg + 0.55 * rn, forkGap], [g.fork.depth_D * D, 1.1 * rn, g.fork.plate_D * D]),
+        box({ origin: [0, 0, 0], along: [1, 0, 0], up: [0, 1, 0], side: [0, 0, 1] }, [0, -leg + 0.55 * rn, -forkGap], [g.fork.depth_D * D, 1.1 * rn, g.fork.plate_D * D]),
+        box({ origin: [0, 0, 0], along: [1, 0, 0], up: [0, 1, 0], side: [0, 0, 1] }, [0, -leg + 1.1 * rn + 0.01 * D, 0], [g.fork.depth_D * D, g.fork.bridge_D * D, 2 * forkGap + g.fork.plate_D * D]),
+        tube({ origin: [0, -leg, 0], along: [0, 0, 1], up: [0, 1, 0], side: [1, 0, 0] }, -forkGap, forkGap, g.fork.axleRadius_D * D, 10),
       ]);
       dressing("nose-strut", "strut", merge([tube(down, 0, 0.55 * (leg - 1.1 * rn), g.strutRadius_D * D), fork]), { hinge });
       dressing("nose-piston", "piston", tube(down, 0.5 * (leg - 1.1 * rn), leg - 1.1 * rn, g.pistonRadius_D * D), { hinge });

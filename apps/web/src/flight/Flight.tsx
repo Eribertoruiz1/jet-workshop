@@ -221,7 +221,7 @@ export function Flight({
           input.current.throttle = Math.min(1, Math.max(0, input.current.throttle + d));
           if (!in3d) setThrottle(input.current.throttle);
         }
-        s.acc += dt;
+        if (!s.cur.outcome) s.acc += dt;
         let c = controls();
         while (s.acc >= DT && !s.cur.outcome) {
           if (script) c = script.controls(s.steps, s.cur, aircraft);
@@ -253,7 +253,7 @@ export function Flight({
         }
         const looking: Look = lk.yaw === 0 && lk.pitch === 0 ? lookAhead : { yaw: lk.yaw, pitch: lk.pitch };
         const tg = togglesRef.current;
-        const shake = pausedRef.current ? 0 : shakeAmplitude({ onGround: s.cur.phase === "ground", groundSpeed_m_s: o.speed_m_s, nearStall: o.warnings.nearStall, loadFactor: o.loadFactor });
+        const shake = pausedRef.current || s.cur.outcome ? 0 : shakeAmplitude({ onGround: s.cur.phase === "ground", groundSpeed_m_s: o.speed_m_s, nearStall: o.warnings.nearStall, loadFactor: o.loadFactor });
         const view = viewBlend(s.viewPrev, s.viewCur, a);
         const camera = flightCamera(drawn, view, layout, runways, { camera: tg.camera, look: looking, fovDeg: fovFor(o.speed_m_s), shake: shakeOffset(shake, s.cur.t + s.acc) });
         // After the end the model's clock stands still; the dust it left goes on settling in the held picture.
@@ -263,7 +263,7 @@ export function Flight({
         hudRef.current?.update({ obs: o, throttle: input.current.throttle, toRunway_m: toLandingRunway(s.cur.x), width: w, height: h, ...symbols(stage.project, s.cur, o, aircraft, drawn, layout.axisHeight_m, w, h, tg) });
         if (DEV) {
           // For the capture script: what the last frame cost, and the time between frames of a scripted flight.
-          if (script && elapsed > 0 && frameTimes.length < 20000) frameTimes.push(Math.round(elapsed * 1e5) / 100);
+          if (script && elapsed > 0 && frameTimes.length < 200000) frameTimes.push(Math.round(elapsed * 1e5) / 100);
           publish({ frame: { now, steps: s.steps, stats: stage.stats() }, frameTimes });
         }
       } else {

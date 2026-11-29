@@ -150,6 +150,7 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
     type: UnsignedByteType,
     depthBuffer: false,
     stencilBuffer: false,
+    samples: 4,
     generateMipmaps: true,
     minFilter: LinearMipmapLinearFilter,
     magFilter: LinearFilter,

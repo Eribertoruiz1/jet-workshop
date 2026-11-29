@@ -37,6 +37,16 @@ export const DRESSING = {
     frameWidth: 0.035,
     /** Width of the sill frame, as a fraction of the arc of each section */
     sill: 0.09,
+    /** Fractions of its length where it is tallest and where it is widest */
+    tallestAt: 0.36,
+    widestAt: 0.4,
+    /** The frame stands this proud of the glass, and the dark floor this far above the body, in D */
+    frameProud_D: 0.006,
+    floorLift_D: 0.008,
+    /** The seat: where along the canopy, and its length, height and width in D */
+    seat: { at: 0.6, length_D: 0.2, height_D: 0.24, width_D: 0.26 },
+    /** The pilot: where along the canopy; helmet radius and height above the body; shoulders' length, height and width, in D */
+    pilot: { at: 0.47, helmetRadius_D: 0.115, helmetHeight_D: 0.2, shouldersLength_D: 0.2, shouldersHeight_D: 0.14, shouldersWidth_D: 0.4 },
   },
 
   intake: {
@@ -64,6 +74,10 @@ export const DRESSING = {
     overlap_L: 0.02,
     length_L: 0.05,
     exitRadius_D: 0.4,
+    /** Radii as fractions of the body's: where it sleeves the body, at its waist, and the inner lip as a fraction of the exit */
+    sleeve: 1.006,
+    waist: 0.94,
+    lip: 0.97,
     /** Dark inside, up to this depth ahead of the exit, in L */
     depth_L: 0.12,
     insideRadius_D: 0.36,
@@ -109,6 +123,12 @@ export const DRESSING = {
     noseWheelRadius_D: 0.21,
     noseWheelWidth_D: 0.13,
     strutRadius_D: 0.04,
+    /** Wheels, as fractions of the wheel's radius: the hub, the tyre's shoulder and its crown's edge */
+    hub: 0.55,
+    shoulder: 0.82,
+    crownEdge: 0.94,
+    /** The nose wheel's fork, in D: gap beside the tyre, plate thickness and depth, bridge height, axle radius */
+    fork: { gap_D: 0.03, plate_D: 0.02, depth_D: 0.05, bridge_D: 0.03, axleRadius_D: 0.015 },
     pistonRadius_D: 0.027,
     /** The nose leg's hinge, below the axis, in D */
     noseHinge_D: 0.38,

@@ -78,7 +78,7 @@ float wisps(vec2 p, float cell, float seed) {
   float s = 0.0;
   float period = ${CLOUD_PERIOD_M}.0 / cell;
   vec2 q = p / vec2(cell, cell * 0.25);
-  for (int i = 0; i < 5; i++) {
+  for (int i = 0; i < 7; i++) {
     s += a * pnoise(q + seed, period);
     q *= 2.0;
     period *= 2.0;

@@ -46,7 +46,8 @@ import {
 } from "three";
 
 export type DepthMode = "reversed" | "standard";
-/** Contrast and saturation on top of AgX: the curve alone is flat. The values of Blender's "Punchy" look for AgX. */
+/** Contrast and saturation on top of AgX: the curve alone is flat. Set by eye, starting from what Blender calls the "Punchy" look of AgX. */
+// UNVERIFIED: the two figures of Blender's look were written from memory; here they are only a starting point.
 export const AGX_LOOK = [1.35, 1.4] as const;
 /** The tone curve of the output pass. */
 export type ToneCurve = "agx" | "aces" | "neutral";
@@ -96,9 +97,12 @@ export interface Gfx {
   dispose(): void;
 }
 
-/** True if this browser can create a WebGL 2 context. */
 let probed: boolean | null = null;
 
+/**
+ * True if this browser can create a WebGL 2 context. Asked once. The probe's canvas is not kept, so the browser frees
+ * its context when it collects the canvas; losing it by hand makes Chromium write a warning to the console.
+ */
 export function webgl2Available(): boolean {
   probed ??= probe();
   return probed;
@@ -128,7 +132,8 @@ uniform sampler2D tScene;
 uniform vec2 uLook; // contrast (a power) and saturation applied after the tone curve
 varying vec2 vUv;
 
-// A fixed pattern (interleaved gradient noise, Jimenez 2014): the same pixel always gets the same offset.
+// A fixed pattern (interleaved gradient noise): the same pixel always gets the same offset.
+// UNVERIFIED: the three constants were written from memory of Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare" (2014).
 float pattern(vec2 p) {
   return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }

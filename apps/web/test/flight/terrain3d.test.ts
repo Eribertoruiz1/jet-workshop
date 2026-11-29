@@ -35,7 +35,7 @@ describe("the relief of the test range", () => {
     expect(nearest).toBeGreaterThanOrEqual(15000);
     for (const t of [tallest.left, tallest.right]) {
       expect(t).toBeGreaterThan(1000);
-      expect(t).toBeLessThan(2600);
+      expect(t).toBeLessThanOrEqual(2500);
     }
   });
 

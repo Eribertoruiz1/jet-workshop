@@ -37,6 +37,7 @@ export function machConeAngle(mach: number): number | null {
  * threshold on temperature alone is a simple rule, declared as drawing. In
  * the model's standard atmosphere it is reached at about 8.5 km.
  */
+// UNVERIFIED: -40 deg C is the round figure usually given for contrails to form; no source was read for it.
 export const CONTRAIL_BELOW_K = 233.15;
 /** The contrail is at full strength this many kelvin below the threshold. */
 export const CONTRAIL_FULL_K = 4;

@@ -43,7 +43,7 @@ export const FINE_PERIOD_M = 64;
 export const MID_PERIOD_M = 4096;
 export const MACRO_PERIOD_M = TERRAIN_PERIOD_M;
 /** Side of the aircraft's shadow mask, in pixels. */
-export const SHADOW_MASK_SIZE = 512;
+export const SHADOW_MASK_SIZE = 1024;
 
 /**
  * The grids of the ranges, finest first. Each covers the ground from the
@@ -267,7 +267,7 @@ float aircraftShadow(vec3 p) {
   // The sun is a disc, not a point: the shadow's edge widens with the distance to what casts it, until the shadow is gone.
   float penumbra = behind * 0.0093;
   float texel = 2.0 * uShadowRadius / ${g(SHADOW_MASK_SIZE)};
-  return textureLod(uShadowMask, uv, log2(max(penumbra / texel, 1.0))).r;
+  return 0.9 * textureLod(uShadowMask, uv, log2(max(penumbra / texel, 1.6))).r;
 }
 
 void main() {
@@ -345,8 +345,11 @@ void main() {
       vec2 e2 = abs(q) - b.zw - 30.0;
       strip = max(strip, used * (1.0 - smoothstep(-20.0, 20.0, max(e2.x, e2.y) + 12.0 * (pnoise(fine / 16.0, 4.0) - 0.5))));
       if (inside > 0.0) {
-        float joint = 1.0 - 0.12 * max(stripes(q.x / 7.5, 0.012), stripes(q.y / 7.5, 0.012));
-        float tone = 0.9 + 0.2 * pnoise(mid / 32.0 + 11.0, 128.0);
+        float joint = 1.0 - 0.055 * max(stripes(q.x / 7.5, 0.012), stripes(q.y / 7.5, 0.012));
+        // No two slabs alike, and the stains of years of engines and tyres.
+        float each = 0.93 + 0.14 * hash(floor(q / 7.5) + 3.0);
+        float stain = 1.0 - 0.07 * smoothstep(0.66, 0.9, pnoise(fine / 2.0 + 40.0, 32.0)) - 0.05 * smoothstep(0.55, 0.85, pnoise(mid / 8.0 + 3.0, 512.0));
+        float tone = each * stain * (0.9 + 0.2 * pnoise(mid / 32.0 + 11.0, 128.0));
         float grit = 0.92 + 0.16 * pnoise(fine * 8.0 + 5.0, 512.0) * (1.0 - smoothstep(0.05, 0.3, px));
         vec3 slabs = uAsphalt * 1.45 * joint * mix(1.0, tone * grit, uDetail);
         surface = mix(surface, slabs, inside);
@@ -401,12 +404,16 @@ void main() {
     }
   }
   strip *= uDetail;
-  albedo = mix(albedo, uDesert * 1.08 * (0.9 + 0.2 * gravel), strip * 0.85);
+  albedo = mix(albedo, uDesert * 0.97 * (0.9 + 0.2 * gravel), strip * 0.6);
   bush *= (1.0 - strip) * uDetail;
   bushShade *= (1.0 - strip) * uDetail;
   cover *= (1.0 - strip) * uDetail;
   albedo = mix(albedo, scrubColour, bush);
-  albedo *= 1.0 - 0.55 * cover;
+  // Where single bushes are too small to draw, the scrub is seen in clumps and patches: they are what streams past at low height.
+  float clump = 0.6 * smoothstep(0.5, 0.68, pnoise(mid / 8.0 + 17.0, 512.0)) + 0.4 * smoothstep(0.5, 0.72, pnoise(mid / 32.0 + 5.0, 128.0));
+  float clumpSeen = smoothstep(0.2, 1.2, px) * (1.0 - smoothstep(9.0, 36.0, px));
+  albedo = mix(albedo, uScrub * 0.8, 0.55 * clump * density * clumpSeen * (1.0 - strip) * uDetail);
+  albedo *= 1.0 - 0.3 * cover;
   shadeOnGround = bushShade;
 
   // The ranges: bare rock on the slopes, in bands, darker where it is steep; gravel in the gullies and on the aprons.
@@ -425,7 +432,11 @@ void main() {
   vec3 sunHere = ATM_SUN_E * atmSun(height);
   vec3 sun = sunHere * max(dot(normal, uSunDir), 0.0) * relief.g * (1.0 - shadow);
   vec3 bounce = ATM_GROUND * (ATM_SUN_E * atmSun(0.0) * uSunDir.y + uSkyE) * 0.5 * (1.0 - normal.y);
-  vec3 colour = albedo / PI * (sun + uSkyE * 0.5 * (1.0 + normal.y) + bounce);
+  // The light of the sky on the ground: half of its blue is taken out. What fills a shadow in the desert is also light
+  // scattered many times and thrown back by everything around, which this scene does not compute; without this the shadows
+  // come out navy blue. Drawing.
+  vec3 skyFill = mix(uSkyE, vec3(dot(uSkyE, vec3(0.3333))), 0.55);
+  vec3 colour = albedo / PI * (sun + skyFill * 0.5 * (1.0 + normal.y) + bounce);
 
   // The air between the eye and the ground.
   vec3 through;

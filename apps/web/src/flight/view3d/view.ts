@@ -83,6 +83,8 @@ export function viewStep(view: ViewState, state: FlightState, aircraft: Aircraft
       const strength = contrailStrength(o.air.temperature_K, o.thrust_N);
       const last = contrail[contrail.length - 1];
       // The trail is laid while it forms, and closed with one faint point when it stops.
+      // A trail that forms again after it stopped is a new one: the ribbon must not bridge the warm air between the two.
+      if (strength > 0 && last && last.strength === 0) contrail = [];
       if (strength > 0 || (last && last.strength > 0)) {
         const pose = poseOf(state);
         const n = layout.nozzleExit;

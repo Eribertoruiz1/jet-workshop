@@ -76,7 +76,7 @@ function hexToRgb(hex: string): [number, number, number] {
 }
 
 /** Bare metal in panels: a grid of cells, each with its own slight tint and roughness. `xs` and `ys` are fractions, sorted, from 0 to 1. */
-function panels(l: Layer, xs: readonly number[], ys: readonly number[], base: string, rand: () => number): void {
+function panels(l: Layer, xs: readonly number[], ys: readonly number[], base: string, rand: () => number, rough: readonly [number, number] = PANEL_ROUGHNESS): void {
   const [r, g, b] = hexToRgb(base);
   for (let i = 0; i + 1 < xs.length; i++) {
     for (let j = 0; j + 1 < ys.length; j++) {
@@ -89,8 +89,8 @@ function panels(l: Layer, xs: readonly number[], ys: readonly number[], base: st
       l.colour.fillStyle = `rgb(${Math.round(r * shade * (1 + warm))}, ${Math.round(g * shade)}, ${Math.round(b * shade * (1 - warm))})`;
       l.colour.fillRect(x, y, w + 1, h + 1);
       // Most panels near the middle of the range, a few at its ends: neighbours differ, but the skin does not turn into a quilt.
-      const rough = PANEL_ROUGHNESS[0] + (PANEL_ROUGHNESS[1] - PANEL_ROUGHNESS[0]) * ((rand() + rand() + rand()) / 3);
-      l.surface.fillStyle = surfaceStyle(rough, 1);
+      const value = rough[0] + (rough[1] - rough[0]) * ((rand() + rand() + rand()) / 3);
+      l.surface.fillStyle = surfaceStyle(value, 1);
       l.surface.fillRect(x, y, w + 1, h + 1);
     }
   }
@@ -249,8 +249,9 @@ function paintWing(c: PaintColours): Layer {
   const rand = seeded(1952);
   const chords = [0, 0.07, 0.25, 0.45, 0.7, 1];
   const ribs: number[] = [];
-  for (let i = 0; i <= 26; i++) ribs.push(i / 26);
-  panels(l, chords, ribs, c.aluminium, rand);
+  for (let i = 0; i <= 10; i++) ribs.push(i / 10);
+  // A flat sheet shows every difference between panels at once: the wing's panels are long, and close to each other in finish.
+  panels(l, chords, ribs, c.aluminium, rand, [0.36, PANEL_ROUGHNESS[1]]);
   streaks(l, rand, 700, true);
   const segs: [number, number, number, number][] = [];
   for (const x of chords.slice(1, -1)) segs.push([x, 0, x, 1]);

@@ -9,7 +9,7 @@
 
 import type { Scenario } from "@jet-workshop/physics/flight";
 
-/** Runway width, m. Drawing: the model's runways have no width. 45 m is the width of a runway for large aircraft (ICAO code letter E). */
+/** Runway width, m. Drawing: the model's runways have no width. Close to the 150 ft of the runway the markings below are sized for. */
 export const RUNWAY_WIDTH_M = 45;
 
 /** Pavement drawn beyond each end of a runway, m. Drawing: it is not runway, and the model does not know it. */

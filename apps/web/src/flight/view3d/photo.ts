@@ -78,18 +78,18 @@ export const SHOTS: Record<string, Shot> = {
   // The first flight, from the first runway to the second.
   "flight-start": { design: CROSSING.design, script: CROSSING, time_s: 0, camera: "chase" },
   "flight-roll": { design: CROSSING.design, script: CROSSING, time_s: 19, camera: "chase" },
-  "flight-liftoff": { design: CROSSING.design, script: CROSSING, time_s: 28.6, camera: threeQuarter },
+  "flight-liftoff": { design: CROSSING.design, script: CROSSING, time_s: 32.6, camera: threeQuarter },
   "flight-climb": { design: CROSSING.design, script: CROSSING, time_s: 62, camera: "chase" },
   "flight-approach": { design: CROSSING.design, script: CROSSING, time_s: 524, camera: "chase" },
   "flight-touchdown": { design: CROSSING.design, script: CROSSING, time_s: 543, camera: threeQuarter },
   "flight-tower": { design: CROSSING.design, script: CROSSING, time_s: 31, camera: "tower" },
   // The gate-1 aircraft: the cruise at 10 km and the pass through Mach 1.
-  "flight-cruise": { design: CRUISE.design, script: CRUISE, time_s: 240, camera: "chase" },
+  "flight-cruise": { design: CRUISE.design, script: CRUISE, time_s: 240, camera: fixed([3.5, 0.9, -4.5], [-3, 0, 0], 50) },
+  "flight-cruise-chase": { design: CRUISE.design, script: CRUISE, time_s: 240, camera: "chase" },
   "flight-mach1": { design: GATE1.design, script: GATE1, time_s: 59, camera: fixed([-0.4, 0.5, -3.4], [0.1, 0.1, 0], 46), forces: true },
   // A flight that ends on the ground beyond the runway.
   "flight-failure": { design: DIVE.design, script: DIVE, time_s: 60, after_s: 0.9, camera: threeQuarter },
   "flight-dust": { design: CROSSING.design, script: CROSSING, time_s: 17, camera: threeQuarter },
-  "flight-contrail": { design: CRUISE.design, script: CRUISE, time_s: 200, camera: fixed([3.5, 0.9, -4.5], [-3, 0, 0], 50) },
 
   "debug-side": { design: GATE1.design, place: (s, p) => ({ ...s, phase: "air", x: num(p, "x", 30000), h: num(p, "h", 10000), vx: 250 }), camera: fixed([0, 0.5, -3], [0, -0.6, 30], 60) },
   // Risk test: the same views as with the box, kept to check the floating origin and the depth buffer.
@@ -100,24 +100,28 @@ export const SHOTS: Record<string, Shot> = {
 };
 
 /** Flies a script from the start to an instant, with the view following. The model's own steps, nothing else. */
-export function fly(ac: Aircraft, fuel_kg: number, script: FlightScript | undefined, time_s: number): { state: FlightState; view: ViewState } {
+export function fly(ac: Aircraft, fuel_kg: number, script: FlightScript | undefined, time_s: number): { state: FlightState; view: ViewState; throttle: number } {
   let state = initialState(ac, fuel_kg, SCENARIO);
   let view = viewStart;
-  if (!script) return { state, view };
+  // The throttle the readouts show: the one last commanded, as in the page.
+  let throttle = 0;
+  if (!script) return { state, view, throttle };
   const steps = Math.round(time_s / DT);
   for (let i = 0; i < steps && !state.outcome; i++) {
-    state = step(state, script.controls(i, state, ac), ac, DT);
+    const controls = script.controls(i, state, ac);
+    throttle = Math.min(1, Math.max(0, controls.throttle));
+    state = step(state, controls, ac, DT);
     view = viewStep(view, state, ac, DT);
   }
-  return { state, view };
+  return { state, view, throttle };
 }
 
 /** The frame of a shot. */
-export function shotFrame(shot: Shot, ctx: ShotContext, fuel_kg: number): { frame: SceneFrame; state: FlightState | null; camera: CameraKind | null } {
-  if (shot.hangar) return { frame: hangarFrame(ctx.layout, shot.hangar.yawDeg, shot.hangar.elevationDeg ?? HANGAR.elevationDeg, shot.modelLayer === true), state: null, camera: null };
+export function shotFrame(shot: Shot, ctx: ShotContext, fuel_kg: number): { frame: SceneFrame; state: FlightState | null; camera: CameraKind | null; throttle: number } {
+  if (shot.hangar) return { frame: hangarFrame(ctx.layout, shot.hangar.yawDeg, shot.hangar.elevationDeg ?? HANGAR.elevationDeg, shot.modelLayer === true), state: null, camera: null, throttle: 0 };
   // `t` in the address moves the instant: the motion strips are the same shot at five times.
   const flown = fly(ctx.aircraft, fuel_kg, shot.script, num(ctx.params, "t", shot.time_s ?? 0));
   const state = shot.place ? shot.place(flown.state, ctx.params) : flown.state;
   const camera = typeof shot.camera === "function" ? shot.camera(ctx, state) : flightCamera(state, flown.view, ctx.layout, ctx.runways, { camera: shot.camera ?? "chase" });
-  return { frame: flightFrame(state, camera, shot.modelLayer === true, flown.view, state.t + (shot.after_s ?? 0)), state, camera: typeof shot.camera === "function" ? null : (shot.camera ?? "chase") };
+  return { frame: flightFrame(state, camera, shot.modelLayer === true, flown.view, state.t + (shot.after_s ?? 0)), state, camera: typeof shot.camera === "function" ? null : (shot.camera ?? "chase"), throttle: flown.throttle };
 }

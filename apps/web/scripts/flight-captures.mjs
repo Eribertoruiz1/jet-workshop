@@ -279,7 +279,8 @@ async function memory(base) {
     await b.page.keyboard.press("p");
     await b.page.getByRole("button", { name: "Volver al hangar", exact: true }).click();
     await b.page.waitForSelector(".flight-hangar-scene canvas", { timeout: 60000 });
-    await b.page.waitForTimeout(300);
+    await b.page.getByRole("button", { name: k === 1 ? "Ala con 47° de flecha" : "Ala con 10.8° de flecha", exact: true }).click();
+    await b.page.waitForTimeout(400);
   }
   await close(b);
   return { rounds, pass: rounds.every((r) => r.geometries === rounds[0].geometries && r.textures === rounds[0].textures) };
@@ -364,8 +365,8 @@ async function allSet(base) {
   // Motion: five frames half a second apart, low over the runway and in the cruise at 10 km.
   const strips = {};
   for (const [name, shotName, t0] of [
-    ["strip-low", "flight-liftoff", 30],
-    ["strip-cruise", "flight-cruise", 240],
+    ["strip-low", "flight-liftoff", 31],
+    ["strip-cruise", "flight-cruise-chase", 240],
   ]) {
     strips[name] = [];
     for (let k = 0; k < 5; k++) strips[name].push((await photo(sw, base, shotName, `&t=${t0 + 0.5 * k}`, `${name}-${k}`)).png);

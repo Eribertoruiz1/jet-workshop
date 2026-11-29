@@ -103,12 +103,12 @@ export function terrainHeight(x_m: number, z_m: number): number {
   // The gravel apron: a gentle rise from the valley's edge, and the higher basins between the ranges.
   let h = 55 * (1 - Math.exp(-v / 3.5)) + 380 * smooth(4, 26, v);
   // Where the mountain front stands, and how tall each range is here: both wander along the valley.
-  const front = 2.2 + 1.6 * noise(u, 0, 32.768, side);
+  const front = 2.8 + 2.4 * noise(u, 0, 32.768, side) + 1.2 * noise(u, 4.4, 8.192, side + 40);
   const rise = smooth(front - 1, front + 3, v);
   let mass = 0;
   for (let k = 0; k < RANGES.length; k++) {
     const r = RANGES[k]!;
-    const centre = r.centre_km + 2.6 * noise(u, k * 3.7, 32.768, side + 2 + k);
+    const centre = r.centre_km + 5.2 * noise(u, k * 3.7, 32.768, side + 2 + k) + 2.2 * noise(u, k * 2.1 + 9, 16.384, side + 12 + k);
     const t = (v - centre) / r.half_km;
     if (Math.abs(t) >= 1) continue;
     const tall = 0.78 + 0.34 * noise(u, k * 5.3 + 1.1, 16.384, side + 7 + k);

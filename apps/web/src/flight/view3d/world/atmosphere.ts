@@ -31,6 +31,7 @@
 import type { V3 } from "../pose.ts";
 
 /** Rayleigh scattering at sea level, 1/m, for red, green and blue. */
+// UNVERIFIED: written from memory of Hillaire (2020), table 1; check the three coefficients, and the ozone ones below, against the paper.
 export const BETA_RAYLEIGH: V3 = [5.802e-6, 13.558e-6, 33.1e-6];
 export const SCALE_HEIGHT_RAYLEIGH_M = 8000;
 /** Visibility at the ground, m (brief 008: "unos 150 km"). */
@@ -39,11 +40,11 @@ export const VISIBILITY_M = 150000;
 export const KOSCHMIEDER = 3.912;
 /** Haze extinction at sea level, 1/m: what the visibility leaves after Rayleigh scattering in green. */
 export const BETA_MIE_EXTINCTION = KOSCHMIEDER / VISIBILITY_M - BETA_RAYLEIGH[1];
-/** Share of the haze's extinction that is scattering. */
+/** Share of the haze's extinction that is scattering. Declared, set by eye. */
 export const MIE_ALBEDO = 0.92;
 export const BETA_MIE_SCATTERING = BETA_MIE_EXTINCTION * MIE_ALBEDO;
 export const SCALE_HEIGHT_MIE_M = 1200;
-/** Asymmetry of the haze's forward scattering (Henyey-Greenstein). */
+/** Asymmetry of the haze's forward scattering (Henyey-Greenstein). Declared, set by eye. */
 export const MIE_G = 0.76;
 /** Ozone: absorption per metre times a layer 15 km thick, as one column. */
 export const OZONE_COLUMN: V3 = [0.65e-6 * 15000, 1.881e-6 * 15000, 0.085e-6 * 15000];
