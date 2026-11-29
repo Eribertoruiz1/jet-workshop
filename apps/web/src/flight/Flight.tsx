@@ -5,6 +5,11 @@ import * as fmt from "./format.ts";
 import { profile } from "./profile.ts";
 import { toLandingRunway } from "./scenario.ts";
 import { t, type Lang, type StringKey } from "./strings.ts";
+import { publish } from "./view3d/dev.ts";
+import { blend } from "./view3d/pose.ts";
+import { webgl2Available } from "./view3d/renderer.ts";
+import type { FlightScript } from "./view3d/scripts.ts";
+import { createStage, rigidChase, type Stage } from "./view3d/stage.ts";
 
 /** Longest real time integrated in one frame, s; longer frames run the flight slower instead of jumping. */
 export const MAX_FRAME_S = 0.1;
@@ -39,10 +44,13 @@ export function stickCurve(d: number): number {
   return Math.sign(c) * c * c;
 }
 
-export function Flight({ lang, aircraft, start, onEnd, onHangar }: { lang: Lang; aircraft: Aircraft; start: FlightState; onEnd: (end: FlightState) => void; onHangar: () => void }) {
+export function Flight({ lang, aircraft, start, onEnd, onHangar, script }: { lang: Lang; aircraft: Aircraft; start: FlightState; onEnd: (end: FlightState) => void; onHangar: () => void; script?: FlightScript }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const canvas3dRef = useRef<HTMLCanvasElement>(null);
+  const stageRef = useRef<Stage | null>(null);
+  const [view3d] = useState<boolean>(() => webgl2Available());
   const wrapRef = useRef<HTMLDivElement>(null);
-  const sim = useRef({ prev: start, cur: start, acc: 0, last: null as number | null });
+  const sim = useRef({ prev: start, cur: start, acc: 0, last: null as number | null, steps: 0 });
   const input = useRef({ throttle: 0, touchPitch: 0, keys: new Set<string>() });
   const pausedRef = useRef(false);
   const langRef = useRef(lang);
@@ -81,12 +89,29 @@ export function Flight({ lang, aircraft, start, onEnd, onHangar }: { lang: Lang;
       size.current = { w: r.width, h: r.height, dpr };
       canvas.width = Math.round(r.width * dpr);
       canvas.height = Math.round(r.height * dpr);
+      stageRef.current?.resize(r.width, r.height, dpr);
     };
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(wrap);
     return () => ro.disconnect();
   }, []);
+
+  // The 3D stage, built once per flight.
+  useEffect(() => {
+    const canvas = canvas3dRef.current;
+    if (!view3d || !canvas) return;
+    const stage = createStage(canvas, start.scenario, { probes: script !== undefined });
+    stage.setAircraft(aircraft);
+    const { w, h, dpr } = size.current;
+    stage.resize(w, h, dpr);
+    stageRef.current = stage;
+    publish({ info: stage.info });
+    return () => {
+      stageRef.current = null;
+      stage.dispose();
+    };
+  }, [view3d, aircraft, start.scenario, script]);
 
   // Keyboard.
   useEffect(() => {
@@ -141,17 +166,28 @@ export function Flight({ lang, aircraft, start, onEnd, onHangar }: { lang: Lang;
           setThrottle(input.current.throttle);
         }
         s.acc += dt;
-        const c = controls();
+        let c = controls();
         while (s.acc >= DT && !s.cur.outcome) {
+          if (script) c = script.controls(s.steps, s.cur, aircraft);
           s.prev = s.cur;
           s.cur = step(s.cur, c, aircraft, DT);
           s.acc -= DT;
+          s.steps++;
+          if (script && s.steps % 120 === 0) {
+            const at = observe(s.cur, aircraft);
+            publish({ [`t${s.steps / 120}`]: { t: s.cur.t, x: s.cur.x, h: s.cur.h, mach: at.mach, maxMach: s.cur.records.maxMach, fuel_kg: s.cur.fuel_kg, liftoff: s.cur.records.liftoff } });
+          }
         }
         setStick(c.pitch);
       }
       const a = Math.min(1, s.acc / DT);
       const o = observe(s.cur, aircraft);
-      const ctx = canvasRef.current?.getContext("2d");
+      const stage = stageRef.current;
+      if (stage) {
+        stage.drawFlight(blend(s.prev, s.cur, a), rigidChase(aircraft.bodyLength_m));
+        publish({ frame: { now, steps: s.steps, stats: stage.stats() } });
+      }
+      const ctx = stage ? null : canvasRef.current?.getContext("2d");
       if (ctx) {
         const { w, h, dpr } = size.current;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -179,7 +215,7 @@ export function Flight({ lang, aircraft, start, onEnd, onHangar }: { lang: Lang;
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
     // The loop is built once per flight; inputs, language and the end callback are read from refs.
-  }, [aircraft, prof, setPause]);
+  }, [aircraft, prof, setPause, script]);
 
   // Touch: throttle lever on the left, pitch zone on the right.
   const lever = (e: ReactPointerEvent<HTMLDivElement>): void => {
@@ -212,7 +248,7 @@ export function Flight({ lang, aircraft, start, onEnd, onHangar }: { lang: Lang;
   return (
     <main className="flight-flight">
       <div className="flight-scene" ref={wrapRef}>
-        <canvas ref={canvasRef} role="img" aria-label={t(lang, "sceneLabel")} />
+        {view3d ? <canvas ref={canvas3dRef} role="img" aria-label={t(lang, "sceneLabel")} /> : <canvas ref={canvasRef} role="img" aria-label={t(lang, "sceneLabel")} />}
       </div>
       <section className="flight-readouts" aria-live="off">
         <div>
