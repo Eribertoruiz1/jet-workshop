@@ -1,9 +1,14 @@
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { TESTED_SWEEPS, type TestedWingId } from "@jet-workshop/physics";
 import { hangarFigures, type Aircraft } from "@jet-workshop/physics/flight";
 import * as fmt from "./format.ts";
 import { halfPlanform, profile, type Point } from "./profile.ts";
 import { t, type Lang } from "./strings.ts";
 import { REPORT_YEAR, TESTED_WINGS, wingBody } from "./tables.ts";
+import { HANGAR } from "./view3d/camera.ts";
+import { SceneSlot } from "./view3d/SceneSlot.tsx";
+import type { SceneState } from "./view3d/useStage.ts";
+import { hangarFrame } from "./view3d/view.ts";
 
 export interface Design {
   readonly wing: TestedWingId;
@@ -23,6 +28,9 @@ export const FUEL_STEP = 10;
  * raise it to go supersonic (apps/web/test/flight/defaults.test.ts).
  */
 export const defaultDesign: Design = { wing: "35", area_m2: 25, fuel_kg: 700, thrust_N: 15000 };
+
+/** Turning the aircraft by dragging: degrees per pixel, across and up. */
+const DRAG = { yawPerPx: 0.4, elevationPerPx: 0.12 } as const;
 
 /** The fuel slider's top: the capacity, down to a whole step. */
 export function fuelSliderMax(ac: Aircraft): number {
@@ -82,7 +90,54 @@ function SideView({ aircraft, lang }: { aircraft: Aircraft; lang: Lang }) {
   );
 }
 
-export function Hangar({ lang, design, aircraft, onChange, onBoard }: { lang: Lang; design: Design; aircraft: Aircraft; onChange: (d: Design) => void; onBoard: () => void }) {
+/** The aircraft on the apron, in 3D: turned by dragging, drawn again only when something changes. */
+function ApronView({ scene, aircraft, lang, modelLayer }: { scene: Extract<SceneState, { kind: "ready" }>; aircraft: Aircraft; lang: Lang; modelLayer: boolean }) {
+  const [turn, setTurn] = useState<{ yawDeg: number; elevationDeg: number }>({ yawDeg: HANGAR.startYawDeg, elevationDeg: HANGAR.elevationDeg });
+  const [sized, setSized] = useState(0);
+  const drag = useRef<{ x: number; y: number } | null>(null);
+  const { stage, canvas } = scene;
+
+  useEffect(() => {
+    stage.setAircraft(aircraft);
+    const frame = requestAnimationFrame(() => {
+      const layout = stage.layout();
+      if (layout) stage.draw(hangarFrame(layout, turn.yawDeg, turn.elevationDeg, modelLayer));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [stage, aircraft, turn, modelLayer, sized]);
+
+  const down = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { x: e.clientX, y: e.clientY };
+  };
+  const move = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    drag.current = { x: e.clientX, y: e.clientY };
+    setTurn((v) => ({ yawDeg: v.yawDeg - dx * DRAG.yawPerPx, elevationDeg: Math.min(HANGAR.maxElevationDeg, Math.max(HANGAR.minElevationDeg, v.elevationDeg + dy * DRAG.elevationPerPx)) }));
+  };
+  const up = (): void => {
+    drag.current = null;
+  };
+  return (
+    <SceneSlot
+      stage={stage}
+      canvas={canvas}
+      label={t(lang, "hangarSceneLabel", { length: fmt.fixed(aircraft.bodyLength_m, 1), span: fmt.fixed(aircraft.span_m, 1) })}
+      className="flight-hangar-scene"
+      onSize={(w, h) => setSized(Math.round(w) * 10000 + Math.round(h))}
+      onPointerDown={down}
+      onPointerMove={move}
+      onPointerUp={up}
+      onPointerCancel={up}
+    />
+  );
+}
+
+export function Hangar({ lang, design, aircraft, onChange, onBoard, scene }: { lang: Lang; design: Design; aircraft: Aircraft; onChange: (d: Design) => void; onBoard: () => void; scene: SceneState }) {
+  const [modelLayer, setModelLayer] = useState(false);
   const capacity = fuelSliderMax(aircraft);
   const fuel = fuelLoad(design, aircraft);
   const figures = hangarFigures(aircraft, fuel);
@@ -91,39 +146,54 @@ export function Hangar({ lang, design, aircraft, onChange, onBoard }: { lang: La
     onChange(next);
   };
   return (
-    <main className="flight-hangar">
-      <h2>{t(lang, "hangarTitle")}</h2>
-      <SideView aircraft={aircraft} lang={lang} />
-      <div className="flight-wings">
-        {TESTED_WINGS.map((id) => (
-          <WingButton key={id} id={id} lang={lang} active={design.wing === id} onPick={() => set({ wing: id })} />
-        ))}
-      </div>
-      <p className="flight-note">{t(lang, "wingsNote", { year: String(REPORT_YEAR) })}</p>
+    <main className={scene.kind === "none" ? "flight-hangar" : "flight-hangar flight-hangar-wide"}>
+      {scene.kind !== "none" && (
+        <section className="flight-hangar-view">
+          {scene.kind === "ready" ? <ApronView scene={scene} aircraft={aircraft} lang={lang} modelLayer={modelLayer} /> : <p className="flight-hangar-scene flight-hangar-loading">{t(lang, "loading")}</p>}
+          <div className="flight-hangar-under">
+            <p className="flight-note">{t(lang, "dragHint")}</p>
+            <button type="button" aria-pressed={modelLayer} onClick={() => setModelLayer((v) => !v)}>
+              {t(lang, "modelLayer")}
+            </button>
+          </div>
+          {modelLayer && <p className="flight-note">{t(lang, "modelLegend")}</p>}
+        </section>
+      )}
+      <section className="flight-hangar-controls">
+        <h2>{t(lang, "hangarTitle")}</h2>
+        {scene.kind === "none" && <SideView aircraft={aircraft} lang={lang} />}
+        <div className="flight-wings">
+          {TESTED_WINGS.map((id) => (
+            <WingButton key={id} id={id} lang={lang} active={design.wing === id} onPick={() => set({ wing: id })} />
+          ))}
+        </div>
+        <p className="flight-note">{t(lang, "wingsNote", { year: String(REPORT_YEAR) })}</p>
 
-      <label className="flight-control">
-        <span>{t(lang, "wingSize", { S: fmt.fixed(design.area_m2, 0) })}</span>
-        <input type="range" min={AREA_RANGE.min} max={AREA_RANGE.max} step={AREA_RANGE.step} value={design.area_m2} onChange={(e) => set({ area_m2: Number(e.target.value) })} />
-      </label>
-      <label className="flight-control">
-        <span>{t(lang, "fuel", { f: fmt.kg(fuel) })}</span>
-        <input type="range" min={0} max={capacity} step={FUEL_STEP} value={fuel} onChange={(e) => set({ fuel_kg: Number(e.target.value) })} />
-      </label>
-      <label className="flight-control">
-        <span>{t(lang, "thrust", { T: fmt.kN(design.thrust_N) })}</span>
-        <input type="range" min={THRUST_RANGE.min} max={THRUST_RANGE.max} step={THRUST_RANGE.step} value={design.thrust_N} onChange={(e) => set({ thrust_N: Number(e.target.value) })} />
-      </label>
+        <label className="flight-control">
+          <span>{t(lang, "wingSize", { S: fmt.fixed(design.area_m2, 0) })}</span>
+          <input type="range" min={AREA_RANGE.min} max={AREA_RANGE.max} step={AREA_RANGE.step} value={design.area_m2} onChange={(e) => set({ area_m2: Number(e.target.value) })} />
+        </label>
+        <label className="flight-control">
+          <span>{t(lang, "fuel", { f: fmt.kg(fuel) })}</span>
+          <input type="range" min={0} max={capacity} step={FUEL_STEP} value={fuel} onChange={(e) => set({ fuel_kg: Number(e.target.value) })} />
+        </label>
+        <label className="flight-control">
+          <span>{t(lang, "thrust", { T: fmt.kN(design.thrust_N) })}</span>
+          <input type="range" min={THRUST_RANGE.min} max={THRUST_RANGE.max} step={THRUST_RANGE.step} value={design.thrust_N} onChange={(e) => set({ thrust_N: Number(e.target.value) })} />
+        </label>
 
-      <div className="flight-readings" aria-live="polite">
-        <p>{t(lang, "takeoffWeight", { W: fmt.kg(figures.mass_kg) })}</p>
-        <p>{t(lang, "thrustToWeight", { tw: fmt.ratio(figures.thrustToWeight) })}</p>
-        <p>{t(lang, "takeoffSpeed", { v: fmt.kmh(figures.takeoffSpeed_m_s) })}</p>
-      </div>
-      <p className="flight-note">{t(lang, "hangarNote")}</p>
-      <p className="flight-note">{t(lang, "provisionalEngine")}</p>
-      <button type="button" className="flight-primary" onClick={() => onBoard()}>
-        {t(lang, "board")}
-      </button>
+        <div className="flight-readings" aria-live="polite">
+          <p>{t(lang, "takeoffWeight", { W: fmt.kg(figures.mass_kg) })}</p>
+          <p>{t(lang, "thrustToWeight", { tw: fmt.ratio(figures.thrustToWeight) })}</p>
+          <p>{t(lang, "takeoffSpeed", { v: fmt.kmh(figures.takeoffSpeed_m_s) })}</p>
+        </div>
+        <p className="flight-note">{t(lang, "hangarNote")}</p>
+        <p className="flight-note">{t(lang, "rangeNote")}</p>
+        <p className="flight-note">{t(lang, "provisionalEngine")}</p>
+        <button type="button" className="flight-primary" onClick={() => onBoard()}>
+          {t(lang, "board")}
+        </button>
+      </section>
     </main>
   );
 }
