@@ -34,10 +34,13 @@ import type { Aircraft, Scenario } from "@jet-workshop/physics/flight";
 import { SHADOW_LAYER, buildAircraftModel, createAircraftMaterials, disposeAircraftMaterials, type AircraftMaterials, type AircraftModel } from "./aircraft/model.ts";
 import { createPaint, type Paint } from "./aircraft/paint.ts";
 import type { AircraftLayout } from "./aircraft/parts.ts";
+import { buildWreckModel, createWreckMaterials, type WreckMaterials, type WreckModel } from "./aircraft/wreckModel.ts";
 import type { CameraPose } from "./camera.ts";
+import { piecesOf, type FailureFrame } from "./failure.ts";
 import { floatingOrigin, toRender, type Quat, type V3 } from "./pose.ts";
 import { createGfx, type DepthMode, type FrameStats, type Gfx, type GfxInfo, type ToneCurve } from "./renderer.ts";
 import { skyIrradiance, sunlight } from "./world/atmosphere.ts";
+import { createBillows, type Billows } from "./world/billows.ts";
 import { SHADOW_MASK_SIZE, createGround, type Ground, type GroundShadow } from "./world/ground.ts";
 import { runwayBoxes } from "./world/layout.ts";
 import { createSky, type Sky } from "./world/sky.ts";
@@ -55,6 +58,7 @@ export const SCENE_COLOURS = {
   desert: "#B9AB93",
   scrub: "#7D7A5C",
   rock: "#8C7B6B",
+  smoke: "#2A2826",
 } as const;
 
 /** Sun elevation above the horizon, rad (brief 008: "unos 30°"). */
@@ -84,6 +88,8 @@ export interface SceneFrame {
   readonly modelLayer: boolean;
   /** What the flight has left in the air, at a time of the flight: dust and contrail (drawing driven by the model) */
   readonly effects?: { readonly time_s: number; readonly dust: readonly Puff[]; readonly contrail: readonly TrailPoint[] };
+  /** The held picture after a failure (drawing): the pieces, what they raise and the mark they leave */
+  readonly failure?: FailureFrame;
 }
 
 export interface StageOptions {
@@ -136,6 +142,9 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
   const skyE = skyIrradiance(0, sun);
   const desertColour = new Color(SCENE_COLOURS.desert);
   const desert: V3 = [desertColour.r, desertColour.g, desertColour.b];
+  const smokeColour = new Color(SCENE_COLOURS.smoke);
+  const billows: Billows = createBillows(sun, SUN_ELEVATION, skyE, desert, [smokeColour.r, smokeColour.g, smokeColour.b]);
+  scene.add(billows.object);
   const bufferSize = new Vector2();
 
   // The sun: the scene's one light. It follows the aircraft, and its shadow map covers the aircraft only (the aircraft's shadow on itself).
@@ -212,7 +221,10 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
   const materials: AircraftMaterials = createAircraftMaterials(paint, SCENE_COLOURS);
   const craft = new Group();
   scene.add(craft);
+  const wreckMaterials: WreckMaterials = createWreckMaterials(materials);
   let model: AircraftModel | null = null;
+  let wreck: WreckModel | null = null;
+  let compiled = false;
   let built: { wingId: string; area: number } | null = null;
 
   const lookAt = new Vector3();
@@ -236,8 +248,14 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
         craft.remove(model.object);
         model.dispose();
       }
+      if (wreck) {
+        scene.remove(wreck.object);
+        wreck.dispose();
+      }
       model = buildAircraftModel(ac, materials);
       craft.add(model.object);
+      wreck = buildWreckModel(piecesOf(ac), materials, wreckMaterials);
+      scene.add(wreck.object);
     },
     layout: () => model?.layout ?? null,
     draw(frame) {
@@ -256,10 +274,16 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
       if (model) {
         model.setGear(frame.gear);
         model.setCrew(frame.crew);
-        model.setModelLayer(frame.modelLayer);
+        model.setModelLayer(frame.modelLayer && !frame.failure);
         const lay = model.layout;
-        centre.set(lay.centre[0], lay.centre[1], lay.centre[2]).applyQuaternion(attitude).add(craft.position);
-        const radius = lay.radius_m * 1.15;
+        const fail = frame.failure ?? null;
+        craft.visible = !fail || fail.hull !== null;
+        model.setLost({ wing: fail?.hull?.wing === false, gear: fail !== null });
+        if (fail && wreck) wreck.show(fail.pieces, fail.scraps, fail.kind === "ground-crash" ? "burnt" : "torn", origin);
+        else wreck?.hide();
+        if (fail) centre.set(fail.centre[0] - origin[0], fail.centre[1] - origin[1], fail.centre[2] - origin[2]);
+        else centre.set(lay.centre[0], lay.centre[1], lay.centre[2]).applyQuaternion(attitude).add(craft.position);
+        const radius = fail ? fail.radius_m : lay.radius_m * 1.15;
         // The sun's light, with the colour the air leaves it at this height.
         const e = sunlight(frame.aircraft.position[1], SUN_ELEVATION);
         const peak = Math.max(e[0], e[1], e[2]);
@@ -307,7 +331,8 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
         shadow = { mask: mask.texture, centre: [centre.x, centre.y, centre.z], right: [maskRight.x, maskRight.y, maskRight.z], up: [maskUp.x, maskUp.y, maskUp.z], radius_m: reach };
       }
 
-      ground.update(origin, eye, shadow);
+      ground.update(origin, eye, shadow, frame.failure?.scar ?? null);
+      billows.update(frame.failure?.billows ?? [], origin, eye);
       renderer.getDrawingBufferSize(bufferSize);
       trails.update(frame.effects?.dust ?? [], frame.effects?.contrail ?? [], frame.effects?.time_s ?? 0, origin, eye, bufferSize.y, frame.camera.fovDeg, SUN_ELEVATION, skyE, desert);
       scene.environment = sky.update(frame.camera.position, frame.aircraft.position[1]);
@@ -319,6 +344,10 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
       camera.up.set(0, 1, 0);
       camera.lookAt(lookAt);
       camera.updateProjectionMatrix();
+      if (!compiled && model) {
+        compiled = true;
+        gfx.compile(scene, camera);
+      }
       gfx.draw(scene, camera);
     },
     project(world) {
@@ -331,6 +360,9 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
     stats: () => gfx.stats(),
     dispose() {
       if (model) model.dispose();
+      wreck?.dispose();
+      wreckMaterials.dispose();
+      billows.dispose();
       disposeAircraftMaterials(materials);
       paint.dispose();
       ground.dispose();

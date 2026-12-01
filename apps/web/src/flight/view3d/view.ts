@@ -12,6 +12,7 @@ import { observe, type Aircraft, type FlightState } from "@jet-workshop/physics/
 import { aircraftLayout, gearExtension, type AircraftLayout } from "./aircraft/parts.ts";
 import { HANGAR, chaseBlend, chasePose, chaseStart, chaseStep, flightElevation, flybyPose, flybyStart, flybyStep, hangarPose, lookAhead, towerPose, type CameraPose, type ChaseRig, type Flyby, type Look, type Subject } from "./camera.ts";
 import { contrailStrength, dustStrength } from "./effects.ts";
+import { failureFrame, type Failure } from "./failure.ts";
 import { poseOf, velocityOf, type PlanarState, type Quat, type V3 } from "./pose.ts";
 import type { SceneFrame } from "./stage.ts";
 import { nearestRunway, type RunwayBox } from "./world/layout.ts";
@@ -21,9 +22,6 @@ const DEG = Math.PI / 180;
 /** Steps of the model between two puffs of dust, and between two points of the contrail. */
 export const DUST_EVERY = 5;
 export const CONTRAIL_EVERY = 6;
-/** Puffs raised at once where a flight ends on the ground, and their strength: a cloud that hides most of the aircraft. Drawing. */
-export const IMPACT_PUFFS = 14;
-export const IMPACT_STRENGTH = 4;
 
 export interface ViewState {
   readonly rig: ChaseRig;
@@ -60,25 +58,17 @@ export function viewStep(view: ViewState, state: FlightState, aircraft: Aircraft
   const flyby = flybyStep(view.flyby, { position: poseOf(state).position, velocity: velocityOf(state), length_m: body.length_m, axisHeight_m: body.axisHeight_m });
   let dust = view.dust;
   let contrail = view.contrail;
-  const ended = state.outcome !== null;
-  const puffNow = steps % DUST_EVERY === 0 || ended;
+  const puffNow = steps % DUST_EVERY === 0;
   const trailNow = steps % CONTRAIL_EVERY === 0;
   if (puffNow || trailNow) {
     const o = observe(state, aircraft);
     const L = body.length_m;
     if (puffNow) {
       const fresh: Puff[] = [];
-      if (ended && state.h <= 0.5 && state.outcome?.kind !== "landed") {
-        // The flight ended on the ground: the dust of the impact, where it happened.
-        for (let i = 0; i < IMPACT_PUFFS; i++) {
-          fresh.push({ position: [state.x + (scatter(steps * 31 + i) - 0.3) * 2.2 * L, 0, (scatter(steps * 17 + i) - 0.5) * 1.6 * L], born: state.t - 0.25 * scatter(steps + i * 3), strength: IMPACT_STRENGTH, seed: scatter(steps * 7 + i) });
-        }
-      } else {
-        const strength = dustStrength(state.phase === "ground", o.speed_m_s, o.thrust_N, o.weight_N);
-        if (strength > 0.03) {
-          const seed = scatter(steps);
-          fresh.push({ position: [state.x - (0.35 + 0.5 * seed) * L, 0, (scatter(steps * 3 + 1) - 0.5) * 0.5 * L], born: state.t, strength, seed });
-        }
+      const strength = dustStrength(state.phase === "ground", o.speed_m_s, o.thrust_N, o.weight_N);
+      if (strength > 0.03) {
+        const seed = scatter(steps);
+        fresh.push({ position: [state.x - (0.35 + 0.5 * seed) * L, 0, (scatter(steps * 3 + 1) - 0.5) * 0.5 * L], born: state.t, strength, seed });
       }
       if (fresh.length || dust.length) dust = [...dust.filter((p) => state.t - p.born < DUST_LIFE_S), ...fresh].slice(-MAX_PUFFS);
     }
@@ -138,6 +128,21 @@ export function flightCamera(state: PlanarState, view: ViewState, layout: Pick<A
 export function flightFrame(state: PlanarState, camera: CameraPose, modelLayer = false, view: ViewState = viewStart, time_s = 0): SceneFrame {
   const pose = poseOf(state);
   return { aircraft: { position: pose.position, quaternion: pose.quaternion }, camera, gear: gearExtension(state.h), crew: true, modelLayer, effects: { time_s, dust: view.dust, contrail: view.contrail } };
+}
+
+/** The held picture after a failure, `t` seconds after the model stopped. The state is read, never changed. */
+export function failureSceneFrame(f: Failure, camera: CameraPose, t: number, view: ViewState, time_s: number): SceneFrame {
+  const frame = failureFrame(f, t);
+  const pose = poseOf(f.state);
+  return {
+    aircraft: { position: frame.hull?.position ?? pose.position, quaternion: frame.hull?.quaternion ?? pose.quaternion },
+    camera,
+    gear: gearExtension(f.state.h),
+    crew: false,
+    modelLayer: false,
+    effects: { time_s, dust: view.dust, contrail: view.contrail },
+    failure: frame,
+  };
 }
 
 /** The aircraft's attitude on the apron: level, turned `yawDeg` to the left of the route's direction. */

@@ -92,6 +92,8 @@ export interface Gfx {
   resize(width: number, height: number, pixelRatio: number): void;
   /** Draws one frame of a scene to the canvas. */
   draw(scene: Scene, camera: Camera): void;
+  /** Makes the programs of everything in a scene, drawn or not, so that what appears later does not stop the picture. */
+  compile(scene: Scene, camera: Camera): void;
   /** Counters of the last frame and of what is alive on the GPU. */
   stats(): FrameStats;
   dispose(): void;
@@ -234,6 +236,12 @@ export function createGfx(canvas: HTMLCanvasElement, options: GfxOptions = {}): 
       renderer.render(outputScene, outputCamera);
       const r = renderer.info;
       last = { calls: r.render.calls, triangles: r.render.triangles, geometries: r.memory.geometries, textures: r.memory.textures, programs: r.programs?.length ?? 0 };
+    },
+    compile(scene, camera) {
+      renderer.toneMapping = NoToneMapping;
+      renderer.setRenderTarget(target);
+      renderer.compile(scene, camera);
+      renderer.setRenderTarget(null);
     },
     stats: () => last,
     dispose() {

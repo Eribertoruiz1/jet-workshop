@@ -3,18 +3,20 @@ import { DT, observe, step, type Aircraft, type Controls, type FlightEvidence, t
 import { drawScene, type Palette } from "./draw.ts";
 import * as fmt from "./format.ts";
 import { profile } from "./profile.ts";
+import { OUTCOME_TITLE } from "./Report.tsx";
 import { toLandingRunway } from "./scenario.ts";
 import { VIEW_DIMENSIONS, t, type Lang, type StringKey } from "./strings.ts";
-import { lookAhead, type Look } from "./view3d/camera.ts";
+import { lookAhead, type CameraPose, type Look } from "./view3d/camera.ts";
 import { DEV, publish } from "./view3d/dev.ts";
 import { fovFor, shakeAmplitude, shakeOffset } from "./view3d/effects.ts";
+import { HOLD_GRACE_S, failureCamera, failureOf, holdSeconds, type Failure } from "./view3d/failure.ts";
 import { Hud, type HudHandle } from "./view3d/Hud.tsx";
 import { blend } from "./view3d/pose.ts";
 import { SceneSlot } from "./view3d/SceneSlot.tsx";
 import type { FlightScript } from "./view3d/scripts.ts";
 import { symbols } from "./view3d/symbols.ts";
 import type { SceneState } from "./view3d/useStage.ts";
-import { flightCamera, flightFrame, nextCamera, viewBlend, viewStart, viewStep, type CameraKind } from "./view3d/view.ts";
+import { failureSceneFrame, flightCamera, flightFrame, nextCamera, viewBlend, viewStart, viewStep, type CameraKind } from "./view3d/view.ts";
 import { runwayBoxes } from "./view3d/world/layout.ts";
 
 /** Longest real time integrated in one frame, s; longer frames run the flight slower instead of jumping. */
@@ -25,8 +27,6 @@ export const PAUSE_GAP_S = 0.5;
 const KEY_THROTTLE_RATE = 0.5;
 /** Stick from the arrow keys, as a fraction of the pitch-rate limit; with Shift, full stick. */
 const KEY_PITCH = 0.4;
-/** The 3D view holds the last picture of a flight this long before the report, s: a failure, or a landing. The model has already stopped. */
-export const END_HOLD_S = { failure: 2, landed: 1.2 } as const;
 /** The key help leaves the screen after this long, s. */
 export const HELP_S = 8;
 /** Narrower than this, the page opens in the side view, which has the touch controls. */
@@ -60,6 +60,9 @@ export function stickCurve(d: number): number {
   return Math.sign(c) * c * c;
 }
 
+/** What a script that drives the page compares: the state when the model stopped, and the one the report is given. */
+const figuresOf = (s: FlightState): Record<string, number> => ({ t: s.t, x: s.x, h: s.h, vx: s.vx, vz: s.vz, theta: s.theta, fuel_kg: s.fuel_kg });
+
 type Mode = "3d" | "side";
 
 interface Toggles {
@@ -88,7 +91,7 @@ export function Flight({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const hudRef = useRef<HudHandle>(null);
-  const sim = useRef({ prev: start, cur: start, acc: 0, last: null as number | null, steps: 0, viewPrev: viewStart, viewCur: viewStart, endedAt: null as number | null });
+  const sim = useRef({ prev: start, cur: start, acc: 0, last: null as number | null, steps: 0, viewPrev: viewStart, viewCur: viewStart, endedAt: null as number | null, failure: null as { readonly what: Failure; readonly camera: CameraPose } | null, skip: false });
   const input = useRef({ throttle: 0, touchPitch: 0, keys: new Set<string>() });
   const look = useRef({ yaw: 0, pitch: 0, held: false, x: 0, y: 0 });
   const pausedRef = useRef(false);
@@ -163,6 +166,11 @@ export function Flight({
   useEffect(() => {
     const down = (e: KeyboardEvent): void => {
       const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      // Once the model has stopped, any key goes on to the report: a key pressed now, not one held since before.
+      if (sim.current.endedAt !== null) {
+        if (!e.repeat && performance.now() - sim.current.endedAt > HOLD_GRACE_S * 1000) sim.current.skip = true;
+        return;
+      }
       if (e.repeat && ["p", "c", "f", "m", "v", "h"].includes(key)) return;
       if (key === "p") {
         setPause(!pausedRef.current);
@@ -256,12 +264,14 @@ export function Flight({
         const tg = togglesRef.current;
         const shake = pausedRef.current || s.cur.outcome ? 0 : shakeAmplitude({ onGround: s.cur.phase === "ground", groundSpeed_m_s: o.speed_m_s, nearStall: o.warnings.nearStall, loadFactor: o.loadFactor });
         const view = viewBlend(s.viewPrev, s.viewCur, a);
-        const camera = flightCamera(drawn, view, layout, runways, { camera: tg.camera, look: looking, fovDeg: fovFor(o.speed_m_s), shake: shakeOffset(shake, s.cur.t + s.acc) });
+        const held = s.cur.outcome !== null && s.cur.outcome.kind !== "landed";
+        const camera = s.failure?.camera ?? flightCamera(drawn, view, layout, runways, { camera: tg.camera, look: looking, fovDeg: fovFor(o.speed_m_s), shake: shakeOffset(shake, s.cur.t + s.acc) });
         // After the end the model's clock stands still; the dust it left goes on settling in the held picture.
         const clock = s.cur.t + (s.endedAt !== null ? (now - s.endedAt) / 1000 : s.acc);
-        stage.draw(flightFrame(drawn, camera, tg.model, view, clock));
+        // After a failure the picture is drawing: the pieces, the dust and the smoke, from the last state of the model and the time since.
+        stage.draw(s.failure ? failureSceneFrame(s.failure.what, camera, (now - (s.endedAt ?? now)) / 1000, view, clock) : flightFrame(drawn, camera, tg.model, view, clock));
         const { w, h } = sceneSize.current;
-        hudRef.current?.update({ obs: o, throttle: input.current.throttle, toRunway_m: toLandingRunway(s.cur.x), width: w, height: h, ...symbols(stage.project, s.cur, o, aircraft, drawn, layout.axisHeight_m, w, h, tg) });
+        hudRef.current?.update({ obs: o, ended: held && s.cur.outcome ? OUTCOME_TITLE[s.cur.outcome.kind] : null, throttle: input.current.throttle, toRunway_m: toLandingRunway(s.cur.x), width: w, height: h, ...symbols(stage.project, s.cur, o, aircraft, drawn, layout.axisHeight_m, w, h, held ? { camera: "tower", forces: false } : tg) });
         if (DEV) {
           // For the capture script: what the last frame cost, and the time between frames of a scripted flight.
           if (script && elapsed > 0 && frameTimes.length < 200000) frameTimes.push(Math.round(elapsed * 1e5) / 100);
@@ -290,9 +300,15 @@ export function Flight({
       }
       if (s.cur.outcome) {
         // The model has stopped. The 3D view holds its last picture a moment; the side view goes straight to the report, as before.
-        s.endedAt ??= now;
-        const hold = in3d ? (s.cur.outcome.kind === "landed" ? END_HOLD_S.landed : END_HOLD_S.failure) : 0;
-        if (now - s.endedAt >= hold * 1000) {
+        if (s.endedAt === null) {
+          s.endedAt = now;
+          const what = in3d ? failureOf(s.cur, aircraft) : null;
+          s.failure = what ? { what, camera: failureCamera(what) } : null;
+          publish({ stoppedAt: figuresOf(s.cur), outcome: s.cur.outcome.kind });
+        }
+        const hold = in3d ? holdSeconds(s.cur) : 0;
+        if (s.skip || now - s.endedAt >= hold * 1000) {
+          publish({ reportedAt: figuresOf(s.cur), heldFor_s: (now - s.endedAt) / 1000 });
           onEndRef.current(s.cur);
           return;
         }

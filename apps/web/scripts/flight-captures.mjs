@@ -306,6 +306,38 @@ async function memory(base) {
   return { rounds, pass: rounds.every((r) => r.geometries === rounds[0].geometries && r.textures === rounds[0].textures) };
 }
 
+/**
+ * Check 4 of brief 009, in the page itself: three flights that end in a failure, flown by the page's own loop. Each shows its title and
+ * the moment its readings belong to, holds the picture no more than four seconds and hands the report the very state the model stopped at.
+ * The first is flown again, and a key ends the picture.
+ */
+async function failures(base) {
+  const b = await launch("gpu");
+  const flights = [];
+  for (const [script, key] of [
+    ["drop", false],
+    ["drop", true],
+    ["dive", false],
+    ["snap", false],
+  ]) {
+    await b.page.goto(`${base}flight.html?script=${script}`, { waitUntil: "load" });
+    await b.page.waitForSelector('.flight-hud[data-ended="1"]', { timeout: 180000 });
+    const seen = await b.page.evaluate(() => ({ title: document.querySelector(".flight-hud-ended-title")?.textContent, label: document.querySelector(".flight-hud-ended")?.textContent, labelShown: getComputedStyle(document.querySelector(".flight-hud-ended")).display !== "none" }));
+    if (key) {
+      await b.page.waitForTimeout(900);
+      await b.page.keyboard.press("x");
+    } else {
+      await b.page.waitForTimeout(1100);
+      await b.page.screenshot({ path: join(outDir, `gpu-page-failure-${script}.png`) });
+    }
+    await b.page.waitForSelector(".flight-report", { timeout: 20000 });
+    const said = await b.page.evaluate(() => ({ stoppedAt: window.__flight3d.stoppedAt, reportedAt: window.__flight3d.reportedAt, heldFor_s: window.__flight3d.heldFor_s, outcome: window.__flight3d.outcome }));
+    flights.push({ script, outcome: said.outcome, ...seen, skippedWithKey: key, heldFor_s: said.heldFor_s, sameState: JSON.stringify(said.stoppedAt) === JSON.stringify(said.reportedAt), state: said.stoppedAt });
+  }
+  await close(b);
+  return { flights, pass: flights.every((f) => f.sameState && f.labelShown && f.title && f.label === "En el momento del fallo" && f.heldFor_s <= 4.2 && (!f.skippedWithKey || f.heldFor_s < 2)) };
+}
+
 /** Check 12: without WebGL the page loads clean and flies in the side view, with its message; at 390 px it loads clean. */
 async function fallback(base) {
   const none = await launch("no-webgl");
@@ -434,6 +466,8 @@ try {
       await photo(b, base, name, query.length ? `&${query.join("&")}` : "");
     }
     await close(b);
+  } else if (set === "failures") {
+    report.checks.failures = await failures(base);
   } else if (set === "flyby") {
     const b = await launch(args.get("browser") ?? "gpu");
     const { pngs, measured } = await flybyStrip(b, base, args.get("name") ?? "flyby-cruise", Number(args.get("t0") ?? 240), Number(args.get("span") ?? 1));

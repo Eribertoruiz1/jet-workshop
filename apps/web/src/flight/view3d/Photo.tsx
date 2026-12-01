@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { observe, type Aircraft } from "@jet-workshop/physics/flight";
 import { fuelLoad, type Design } from "../Hangar.tsx";
+import { OUTCOME_TITLE } from "../Report.tsx";
 import { SCENARIO, toLandingRunway } from "../scenario.ts";
 import { paintReady } from "./aircraft/paint.ts";
 import { publish } from "./dev.ts";
@@ -61,12 +62,12 @@ export function Photo({ name, build }: { name: string; build: (design: Design) =
         stage.setAircraft(aircraft);
         const layout = stage.layout();
         if (!layout) throw new Error("no layout");
-        const { frame, state, camera, throttle, view } = shotFrame(shot, { aircraft, layout, runways: runwayBoxes(SCENARIO), params }, fuelLoad(shot.design, aircraft));
+        const { frame, state, camera, throttle, view, held } = shotFrame(shot, { aircraft, layout, runways: runwayBoxes(SCENARIO), params }, fuelLoad(shot.design, aircraft));
         stage.draw(frame);
         const o = state ? observe(state, aircraft) : null;
         if (state && o && hudRef.current) {
-          const marks = symbols(stage.project, state, o, aircraft, state, layout.axisHeight_m, width, height, { camera: camera ?? "tower", forces: shot.forces === true });
-          hudRef.current.update({ obs: o, throttle, toRunway_m: toLandingRunway(state.x), width, height, ...marks });
+          const marks = symbols(stage.project, state, o, aircraft, state, layout.axisHeight_m, width, height, { camera: camera ?? "tower", forces: shot.forces === true && !held });
+          hudRef.current.update({ obs: o, ended: held && state.outcome ? OUTCOME_TITLE[state.outcome.kind] : null, throttle, toRunway_m: toLandingRunway(state.x), width, height, ...marks });
         }
         // Where the middle of the aircraft fell on the picture, and where the fly-by camera stands: the capture script measures the pass with them.
         const centre = state ? stage.project([state.x, state.h + layout.axisHeight_m, 0]) : null;

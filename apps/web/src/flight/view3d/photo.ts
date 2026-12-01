@@ -11,9 +11,10 @@ import { defaultDesign, type Design } from "../Hangar.tsx";
 import { LANDING_RUNWAY_START_M, SCENARIO } from "../scenario.ts";
 import type { AircraftLayout } from "./aircraft/parts.ts";
 import { HANGAR, type CameraPose } from "./camera.ts";
-import { CRUISE, DIVE, GATE1, crossing, type FlightScript } from "./scripts.ts";
+import { failureCamera, failureOf } from "./failure.ts";
+import { CRUISE, DIVE, DROP, GATE1, SNAP, crossing, type FlightScript } from "./scripts.ts";
 import type { SceneFrame } from "./stage.ts";
-import { flightCamera, flightFrame, hangarFrame, viewStart, viewStep, type CameraKind, type ViewState } from "./view.ts";
+import { failureSceneFrame, flightCamera, flightFrame, hangarFrame, viewStart, viewStep, type CameraKind, type ViewState } from "./view.ts";
 import type { RunwayBox } from "./world/layout.ts";
 
 export interface ShotContext {
@@ -91,7 +92,9 @@ export const SHOTS: Record<string, Shot> = {
   "flight-cruise-chase": { design: CRUISE.design, script: CRUISE, time_s: 240, camera: "chase" },
   "flight-mach1": { design: GATE1.design, script: GATE1, time_s: 59, camera: fixed([-0.4, 0.5, -3.4], [0.1, 0.1, 0], 46), forces: true },
   // A flight that ends on the ground beyond the runway.
-  "flight-failure": { design: DIVE.design, script: DIVE, time_s: 60, after_s: 0.9, camera: threeQuarter },
+  "flight-failure": { design: DIVE.design, script: DIVE, time_s: 90, after_s: 2.6 },
+  "flight-wing-failure": { design: SNAP.design, script: SNAP, time_s: 90, after_s: 0.9 },
+  "flight-hard-landing": { design: DROP.design, script: DROP, time_s: 90, after_s: 2.2 },
   "flight-dust": { design: CROSSING.design, script: CROSSING, time_s: 17, camera: threeQuarter },
 
   "debug-side": { design: GATE1.design, place: (s, p) => ({ ...s, phase: "air", x: num(p, "x", 30000), h: num(p, "h", 10000), vx: 250 }), camera: fixed([0, 0.5, -3], [0, -0.6, 30], 60) },
@@ -120,11 +123,15 @@ export function fly(ac: Aircraft, fuel_kg: number, script: FlightScript | undefi
 }
 
 /** The frame of a shot. */
-export function shotFrame(shot: Shot, ctx: ShotContext, fuel_kg: number): { frame: SceneFrame; state: FlightState | null; camera: CameraKind | null; throttle: number; view: ViewState | null } {
-  if (shot.hangar) return { frame: hangarFrame(ctx.layout, shot.hangar.yawDeg, shot.hangar.elevationDeg ?? HANGAR.elevationDeg, shot.modelLayer === true), state: null, camera: null, throttle: 0, view: null };
+export function shotFrame(shot: Shot, ctx: ShotContext, fuel_kg: number): { frame: SceneFrame; state: FlightState | null; camera: CameraKind | null; throttle: number; view: ViewState | null; held: boolean } {
+  if (shot.hangar) return { frame: hangarFrame(ctx.layout, shot.hangar.yawDeg, shot.hangar.elevationDeg ?? HANGAR.elevationDeg, shot.modelLayer === true), state: null, camera: null, throttle: 0, view: null, held: false };
   // `t` in the address moves the instant: the motion strips are the same shot at five times.
   const flown = fly(ctx.aircraft, fuel_kg, shot.script, num(ctx.params, "t", shot.time_s ?? 0));
   const state = shot.place ? shot.place(flown.state, ctx.params) : flown.state;
+  const after = num(ctx.params, "after", shot.after_s ?? 0);
+  // After a failure, the held picture the page shows: the camera has let go of the aircraft.
+  const failure = after > 0 ? failureOf(state, ctx.aircraft) : null;
+  if (failure) return { frame: failureSceneFrame(failure, failureCamera(failure), after, flown.view, state.t + after), state, camera: null, throttle: flown.throttle, view: flown.view, held: true };
   const camera = typeof shot.camera === "function" ? shot.camera(ctx, state) : flightCamera(state, flown.view, ctx.layout, ctx.runways, { camera: shot.camera ?? "chase" });
-  return { frame: flightFrame(state, camera, shot.modelLayer === true, flown.view, state.t + (shot.after_s ?? 0)), state, camera: typeof shot.camera === "function" ? null : (shot.camera ?? "chase"), throttle: flown.throttle, view: flown.view };
+  return { frame: flightFrame(state, camera, shot.modelLayer === true, flown.view, state.t + after), state, camera: typeof shot.camera === "function" ? null : (shot.camera ?? "chase"), throttle: flown.throttle, view: flown.view, held: state.outcome !== null && state.outcome.kind !== "landed" };
 }

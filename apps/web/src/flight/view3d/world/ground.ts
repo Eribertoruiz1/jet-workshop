@@ -152,6 +152,9 @@ uniform vec3 uShadowRight;
 uniform vec3 uShadowUp;
 uniform float uShadowRadius;
 uniform float uShadowOn;
+uniform vec4 uScar;         // the mark a failure leaves: from and to, along the route minus origin and to the right (world)
+uniform float uScarWide;    // its half width, m; zero without one
+uniform vec3 uBurnt;        // burnt ground: along the route minus origin, to the right, radius
 
 ${ATMOSPHERE_GLSL}
 ${COMMON}
@@ -427,6 +430,33 @@ void main() {
   albedo = mix(albedo, surface, onRunway);
   shadeOnGround *= 1.0 - onRunway;
 
+  // The mark a failure leaves: a furrow where the pieces slid, darker where the crust broke, with the soil it threw to its sides.
+  if (uScarWide > 0.0) {
+    vec2 p = vec2(vPos.x, worldZ);
+    vec2 ab = uScar.zw - uScar.xy;
+    float long2 = max(dot(ab, ab), 1e-3);
+    float u = clamp(dot(p - uScar.xy, ab) / long2, 0.0, 1.0);
+    vec2 to = p - uScar.xy - ab * u;
+    float d = length(to);
+    float ragged = 0.55 * pnoise(fine / 1.6 + 2.0, 40.0) + 0.3 * pnoise(fine * 2.0 + 9.0, 128.0) + 0.15 * pnoise(fine * 8.0, 512.0);
+    float edge = d / (uScarWide * (0.75 + 0.5 * smoothstep(0.0, 0.2, u))) + 0.9 * (ragged - 0.5);
+    float gouge = 1.0 - smoothstep(0.45, 0.95, edge);
+    float spoil = (1.0 - smoothstep(0.9, 2.6, edge)) * (1.0 - gouge);
+    float streak = 0.6 + 0.8 * pnoise(vec2(dot(p, normalize(ab + 1e-4)) * 0.35, dot(p, normalize(vec2(-ab.y, ab.x) + 1e-4)) * 6.0) + 40.0, 4096.0);
+    // On the desert the crust breaks and is thrown aside; on asphalt it is only scraped.
+    vec3 furrow = mix(albedo * 0.5 * streak, albedo * 0.6 + vec3(0.2) * streak * streak, onRunway);
+    albedo = mix(albedo, furrow, gouge * mix(0.9, 0.6, onRunway));
+    albedo = mix(albedo, uDesert * (0.72 + 0.5 * ragged), 0.5 * spoil * (1.0 - onRunway));
+    float broken = 1.0 - 0.92 * onRunway;
+    vec2 side = to / max(d, 1e-3);
+    normal = normalize(normal + vec3(side.x, 0.0, side.y) * broken * (0.9 * gouge * smoothstep(0.1, 0.8, edge) - 0.7 * spoil * (1.0 - smoothstep(1.0, 1.8, edge))) + 0.5 * broken * gouge * vec3(ragged - 0.5, 0.0, pnoise(fine * 3.0 + 70.0, 192.0) - 0.5));
+    float burnt = 1.0 - smoothstep(0.35, 1.0, distance(p, uBurnt.xy) / max(uBurnt.z, 1e-3) + 0.8 * (ragged - 0.5));
+    albedo *= 1.0 - 0.86 * burnt * step(1e-3, uBurnt.z);
+    float struck = 1.0 - smoothstep(0.8, 2.2, edge);
+    bushShade *= 1.0 - struck;
+    shadeOnGround *= 1.0 - struck;
+  }
+
   // Light: the sun, less what the aircraft, the ranges and the scrub block; the sky; and the light the valley floor throws back.
   float shadow = max(floor_ ? aircraftShadow(vPos) : 0.0, 0.45 * shadeOnGround);
   vec3 sunHere = ATM_SUN_E * atmSun(height);
@@ -462,6 +492,14 @@ export interface GroundShadow {
   readonly radius_m: number;
 }
 
+/** The mark a failure leaves on the ground, world metres (failure.ts). */
+export interface GroundScar {
+  readonly from: readonly [number, number];
+  readonly to: readonly [number, number];
+  readonly halfWidth_m: number;
+  readonly burnt: readonly [number, number, number];
+}
+
 export interface GroundOptions {
   /** Switches the procedural detail and the ranges off (risk test: the same view at two places must be the same picture). */
   readonly plain?: boolean;
@@ -469,8 +507,8 @@ export interface GroundOptions {
 
 export interface Ground {
   readonly object: Group;
-  /** Places the ground for a frame: the origin of the frame the GPU draws in (world metres), the camera in that frame, and the aircraft's shadow. */
-  update(origin: V3, camera: V3, shadow: GroundShadow | null): void;
+  /** Places the ground for a frame: the origin of the frame the GPU draws in (world metres), the camera in that frame, the aircraft's shadow, and the mark of a failure. */
+  update(origin: V3, camera: V3, shadow: GroundShadow | null, scar?: GroundScar | null): void;
   dispose(): void;
 }
 
@@ -536,6 +574,9 @@ export function createGround(runways: readonly RunwayBox[], colours: GroundColou
     uShadowUp: { value: new Vector3(0, 0, 1) },
     uShadowRadius: { value: 1 },
     uShadowOn: { value: 0 },
+    uScar: { value: new Vector4() },
+    uScarWide: { value: 0 },
+    uBurnt: { value: new Vector3() },
   };
   const materials: ShaderMaterial[] = [];
   const material = (isRing: boolean, detail: number, hole: Vector4): ShaderMaterial => {
@@ -588,7 +629,12 @@ export function createGround(runways: readonly RunwayBox[], colours: GroundColou
 
   return {
     object,
-    update(origin, camera, shadow) {
+    update(origin, camera, shadow, scar = null) {
+      shared.uScarWide.value = scar?.halfWidth_m ?? 0;
+      if (scar) {
+        shared.uScar.value.set(scar.from[0] - origin[0], scar.from[1], scar.to[0] - origin[0], scar.to[1]);
+        shared.uBurnt.value.set(scar.burnt[0] - origin[0], scar.burnt[1], scar.burnt[2]);
+      }
       // The rings stay under the aircraft; only the height of the origin moves them.
       rings.position.set(0, -origin[1], 0);
       shared.uCamera.value.set(camera[0], camera[1], camera[2]);

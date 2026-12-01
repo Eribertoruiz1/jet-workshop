@@ -68,6 +68,8 @@ export interface AircraftModel {
   setModelLayer(on: boolean): void;
   /** The pilot is aboard in flight and not in the hangar. */
   setCrew(aboard: boolean): void;
+  /** Parts that came off in a failure are not drawn. */
+  setLost(lost: { readonly wing: boolean; readonly gear: boolean }): void;
   dispose(): void;
 }
 
@@ -81,6 +83,8 @@ export function buildAircraftModel(ac: Aircraft, materials: AircraftMaterials): 
   const crew: Mesh[] = [];
   let layerOn = false;
   let crewAboard = false;
+  let gearLost = false;
+  const wing: Mesh[] = [];
   const axis = new Vector3();
 
   for (const part of parts) {
@@ -94,6 +98,7 @@ export function buildAircraftModel(ac: Aircraft, materials: AircraftMaterials): 
     if (part.material === "glass") mesh.renderOrder = 2;
     if (part.kind === "dressing") dressing.push({ mesh, part });
     if (part.crew) crew.push(mesh);
+    if (part.name === "wing" || part.name.startsWith("light-")) wing.push(mesh);
     if (part.hinge) {
       let h = hinges.get(part.hinge.id);
       if (!h) {
@@ -128,7 +133,7 @@ export function buildAircraftModel(ac: Aircraft, materials: AircraftMaterials): 
       const e = Math.min(1, Math.max(0, extension));
       for (const { group, hinge } of hinges.values()) {
         group.setRotationFromAxisAngle(axis.set(hinge.axis[0], hinge.axis[1], hinge.axis[2]), (1 - e) * hinge.stowed);
-        group.visible = e > 0.02;
+        group.visible = e > 0.02 && !gearLost;
       }
     },
     setModelLayer(on) {
@@ -138,6 +143,10 @@ export function buildAircraftModel(ac: Aircraft, materials: AircraftMaterials): 
     setCrew(aboard) {
       crewAboard = aboard;
       refresh();
+    },
+    setLost(lost) {
+      gearLost = lost.gear;
+      for (const mesh of wing) mesh.visible = !lost.wing;
     },
     dispose() {
       for (const g of geometries) g.dispose();
