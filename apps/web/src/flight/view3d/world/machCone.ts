@@ -63,9 +63,10 @@ void main() {
   vec2 round = vec2(cos(6.2831853 * vAlong.y), sin(6.2831853 * vAlong.y));
   float uneven = 0.6 * noise(round * 2.4 + t * 1.5 + 3.0) + 0.4 * noise(round * 5.5 - t * 2.0 + 15.0);
   float torn = 0.55 * noise(round * 4.0 + t * 2.0 + 31.0) + 0.45 * noise(round * 11.0 + t * 5.0 + 47.0);
-  float far = 1.0 - smoothstep(0.35 + 0.5 * uneven, 0.6 + 0.38 * torn, t);
+  float from = 0.3 + 0.3 * uneven;
+  float far = (1.0 - smoothstep(from, from + 0.2 + 0.36 * torn, t)) * (1.0 - smoothstep(0.88, 1.0, t));
   // Seen from behind the cone has an edge all round; seen from the side its far end just thins out.
-  float rim = 1.0 - smoothstep(0.66 + 0.2 * uneven, 0.78 + 0.22 * torn, t);
+  float rim = (1.0 - smoothstep(from + 0.2, from + 0.34 + 0.28 * torn, t)) * (1.0 - smoothstep(0.82, 1.0, t));
   float strong = mix(1.35, 0.75, smoothstep(0.0, 0.8, t));
   // Looked at from behind it is a veil that can be seen through, denser towards its edge.
   float face = through * through * through;
