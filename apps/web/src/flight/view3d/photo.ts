@@ -95,6 +95,10 @@ export const SHOTS: Record<string, Shot> = {
   "flight-failure": { design: DIVE.design, script: DIVE, time_s: 90, after_s: 2.6 },
   "flight-wing-failure": { design: SNAP.design, script: SNAP, time_s: 90, after_s: 0.9 },
   "flight-hard-landing": { design: DROP.design, script: DROP, time_s: 90, after_s: 2.2 },
+  // The wing beside the body, from above, from behind and from below (brief 009, piece 2).
+  "wing-above": { design: CROSSING.design, script: CROSSING, time_s: 150, camera: fixed([-0.55, 1.5, -1.25], [-0.22, 0.1, -0.08], 40) },
+  "wing-behind": { design: CROSSING.design, script: CROSSING, time_s: 150, camera: fixed([-1.75, 0.62, -0.75], [0.1, 0.1, 0.02], 36) },
+  "wing-below": { design: CROSSING.design, script: CROSSING, time_s: 150, camera: fixed([-0.35, -1.0, -1.6], [-0.15, 0.12, 0], 40) },
   "flight-dust": { design: CROSSING.design, script: CROSSING, time_s: 17, camera: threeQuarter },
 
   "debug-side": { design: GATE1.design, place: (s, p) => ({ ...s, phase: "air", x: num(p, "x", 30000), h: num(p, "h", 10000), vx: 250 }), camera: fixed([0, 0.5, -3], [0, -0.6, 30], 60) },

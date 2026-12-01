@@ -3,7 +3,7 @@
  * materials. No GPU here either; the renderer uploads what this builds.
  */
 
-import { BufferAttribute, BufferGeometry, Color, DoubleSide, Group, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Vector3, type Material } from "three";
+import { BufferAttribute, BufferGeometry, Color, DoubleSide, Group, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, ShaderChunk, Vector2, Vector3, type Material } from "three";
 import type { Aircraft } from "@jet-workshop/physics/flight";
 import { aircraftLayout, aircraftParts, type AircraftLayout, type Hinge, type MaterialKey, type Part } from "./parts.ts";
 import type { Paint, PaintColours } from "./paint.ts";
@@ -15,19 +15,59 @@ import type { MeshData } from "./surfaces.ts";
  */
 export const BARE_METALNESS = 0.88;
 
+/**
+ * Worked sheet reflects in two ways at once: most of the light as a polished surface does, and the rest spread widely by the marks of
+ * the rolls and by years of polishing. One narrow lobe alone turns a flat wing into a mirror of one patch of sky: from above, a blue
+ * plate beside a silver body. The wide lobe is as metallic as the narrow one (same colour, same metalness), on the body, the fin and the
+ * wing alike. Sheets differ in how much of it they have, as sheets of different stock do: it is the red of the surface map (paint.ts),
+ * times `most`; `plain` is for the skin without a map. Shares and roughness are set by eye. Drawing.
+ */
+export const HAZE = { most: 0.85, plain: 0.36, roughness: 0.74 } as const;
+
+/** The two lines of three's physical shader the wide lobe is added after. A test checks that this version of three has them. */
+export const LOBE_LINES = {
+  direct: "vec3 specularBRDF = BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, material );",
+  indirect: "vec3 iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );",
+} as const;
+
+/** Adds the wide lobe to a metal of three's own shader: to the sunlight and to what is reflected of the sky and of the ground. */
+function worked(m: MeshStandardMaterial): MeshStandardMaterial {
+  const f = (x: number): string => (Number.isInteger(x) ? `${x}.0` : `${x}`);
+  const { direct, indirect } = LOBE_LINES;
+  m.onBeforeCompile = (shader) => {
+    const pars = ShaderChunk.lights_physical_pars_fragment;
+    const maps = ShaderChunk.lights_fragment_maps;
+    // If a new version of three writes these lines differently, say so: the wing would silently go back to blue.
+    if (!pars.includes(direct) || !maps.includes(indirect)) throw new Error("three's physical shader has changed: the wide lobe of the metal has nowhere to go");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\nfloat hazeShare = ${f(HAZE.plain)};`)
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>\n#ifdef USE_ROUGHNESSMAP\n\thazeShare = ${f(HAZE.most)} * texelRoughness.r;\n#endif`)
+      .replace(
+        "#include <lights_physical_pars_fragment>",
+        pars.replace(direct, `${direct}\n\tPhysicalMaterial hazy = material;\n\thazy.roughness = ${f(HAZE.roughness)};\n\tspecularBRDF = mix( specularBRDF, BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, hazy ), hazeShare * material.metalness );`),
+      )
+      .replace(
+        "#include <lights_fragment_maps>",
+        maps.replace(indirect, `${indirect}\n\t\tiblRadiance = mix( iblRadiance, getIBLRadiance( geometryViewDir, geometryNormal, ${f(HAZE.roughness)} ), hazeShare * material.metalness );`),
+      );
+  };
+  m.customProgramCacheKey = () => "worked-metal";
+  return m;
+}
+
 /** Layer of the aircraft's parts that cast its shadow on the ground. */
 export const SHADOW_LAYER = 1;
 
 export type AircraftMaterials = Record<MaterialKey, Material> & { readonly ghost: Material };
 
 export function createAircraftMaterials(paint: Paint, colours: PaintColours): AircraftMaterials {
-  const mapped = (maps: Paint["body"]): MeshStandardMaterial => new MeshStandardMaterial({ map: maps.colour, roughnessMap: maps.surface, metalnessMap: maps.surface, roughness: 1, metalness: BARE_METALNESS });
+  const mapped = (maps: Paint["body"]): MeshStandardMaterial => worked(new MeshStandardMaterial({ map: maps.colour, roughnessMap: maps.surface, metalnessMap: maps.surface, normalMap: maps.relief, normalScale: new Vector2(1, 1), roughness: 1, metalness: BARE_METALNESS }));
   const light = (hex: number): MeshStandardMaterial => new MeshStandardMaterial({ color: 0x1a1a1a, emissive: new Color(hex), emissiveIntensity: 14, roughness: 0.3 });
   return {
     skinBody: mapped(paint.body),
     skinWing: mapped(paint.wing),
     skinFin: mapped(paint.fin),
-    skin: new MeshStandardMaterial({ color: colours.aluminium, metalness: BARE_METALNESS, roughness: 0.33 }),
+    skin: worked(new MeshStandardMaterial({ color: colours.aluminium, metalness: BARE_METALNESS, roughness: 0.33 })),
     antiglare: new MeshStandardMaterial({ color: colours.antiglare, metalness: 0, roughness: 0.9 }),
     glass: new MeshPhysicalMaterial({ color: 0x1a2428, metalness: 0, roughness: 0.04, transparent: true, opacity: 0.46, envMapIntensity: 1.5, depthWrite: false, side: DoubleSide }),
     dark: new MeshStandardMaterial({ color: 0x15171a, metalness: 0, roughness: 0.85 }),

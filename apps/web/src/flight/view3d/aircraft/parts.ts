@@ -394,12 +394,13 @@ export function aircraftParts(ac: Aircraft): Part[] {
     const y = f.root_D * D + st.atFinHeight * height;
     const tail: Trapezoid = { rootChord: st.rootChord_L * L, tipChord: st.tipChord_L * L, span: st.semiSpan_D * D, tanSweep: Math.tan(st.sweepDeg * DEG), thickness: st.thickness };
     const origin = at(st.rootStart_L * L, y, 0);
+    // The same sheets as the wing, short of its orange tips.
     dressing(
       "stabilizer",
-      "skin",
+      "skinWing",
       merge([
-        liftingPanel(tail, { origin, along: [-1, 0, 0], up: [0, 1, 0], side: [0, 0, 1] }, { chordwise: 20, spanwise: 6 }),
-        liftingPanel(tail, { origin, along: [-1, 0, 0], up: [0, 1, 0], side: [0, 0, -1] }, { chordwise: 20, spanwise: 6 }),
+        liftingPanel(tail, { origin, along: [-1, 0, 0], up: [0, 1, 0], side: [0, 0, 1] }, { chordwise: 20, spanwise: 6, vRoot: 0.58, vTip: 0.94 }),
+        liftingPanel(tail, { origin, along: [-1, 0, 0], up: [0, 1, 0], side: [0, 0, -1] }, { chordwise: 20, spanwise: 6, vRoot: 0.42, vTip: 0.06 }),
       ]),
     );
   }
