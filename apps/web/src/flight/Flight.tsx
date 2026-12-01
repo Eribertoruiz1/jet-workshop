@@ -14,7 +14,7 @@ import { Hud, type HudHandle } from "./view3d/Hud.tsx";
 import { blend } from "./view3d/pose.ts";
 import { SceneSlot } from "./view3d/SceneSlot.tsx";
 import type { FlightScript } from "./view3d/scripts.ts";
-import { symbols } from "./view3d/symbols.ts";
+import { machCone, symbols } from "./view3d/symbols.ts";
 import type { SceneState } from "./view3d/useStage.ts";
 import { failureSceneFrame, flightCamera, flightFrame, nextCamera, viewBlend, viewStart, viewStep, type CameraKind } from "./view3d/view.ts";
 import { runwayBoxes } from "./view3d/world/layout.ts";
@@ -269,7 +269,7 @@ export function Flight({
         // After the end the model's clock stands still; the dust it left goes on settling in the held picture.
         const clock = s.cur.t + (s.endedAt !== null ? (now - s.endedAt) / 1000 : s.acc);
         // After a failure the picture is drawing: the pieces, the dust and the smoke, from the last state of the model and the time since.
-        stage.draw(s.failure ? failureSceneFrame(s.failure.what, camera, (now - (s.endedAt ?? now)) / 1000, view, clock) : flightFrame(drawn, camera, tg.model, view, clock));
+        stage.draw(s.failure ? failureSceneFrame(s.failure.what, camera, (now - (s.endedAt ?? now)) / 1000, view, clock) : flightFrame(drawn, camera, tg.model, view, clock, machCone(o, aircraft, drawn, layout.axisHeight_m, tg.forces && !held)));
         const { w, h } = sceneSize.current;
         hudRef.current?.update({ obs: o, ended: held && s.cur.outcome ? OUTCOME_TITLE[s.cur.outcome.kind] : null, throttle: input.current.throttle, toRunway_m: toLandingRunway(s.cur.x), width: w, height: h, ...symbols(stage.project, s.cur, o, aircraft, drawn, layout.axisHeight_m, w, h, held ? { camera: "tower", forces: false } : tg) });
         if (DEV) {

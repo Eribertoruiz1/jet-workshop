@@ -82,13 +82,25 @@ export function forceArrow(force: readonly [number, number], weight_N: number, u
   return [force[0] * k, force[1] * k, 0];
 }
 
+/** The Mach cone as a surface: rings from the apex to the rim, each of so many points. */
+export const CONE_RINGS = 22;
+export const CONE_POINTS = 96;
+
+export interface ConeSurface {
+  readonly positions: Float32Array;
+  /** Outward normals of the cone */
+  readonly normals: Float32Array;
+  /** 0 at the apex to 1 at the rim, and the angle around, 0 to 1 */
+  readonly along: Float32Array;
+}
+
 /**
- * The Mach cone as lines: `count` straight lines from the apex back along the
- * cone, and the ring that closes it, `length_m` behind the apex. The cone
- * opens backwards about `direction` (the direction of flight) with the given
- * half-angle.
+ * The Mach cone as a surface that opens backwards from `apex` about
+ * `direction` (the direction of flight) with the given half-angle, down to
+ * `length_m` behind the apex. Positions are relative to `origin`, worked out
+ * in 64-bit numbers.
  */
-export function machConeLines(apex: V3, direction: V3, halfAngle: number, length_m: number, count: number): { rays: V3[]; ring: V3[] } {
+export function machConeSurface(apex: V3, direction: V3, halfAngle: number, length_m: number, origin: V3 = [0, 0, 0]): ConeSurface {
   const l = Math.hypot(direction[0], direction[1], direction[2]) || 1;
   const d: V3 = [direction[0] / l, direction[1] / l, direction[2] / l];
   // Two unit vectors across the direction of flight.
@@ -97,16 +109,26 @@ export function machConeLines(apex: V3, direction: V3, halfAngle: number, length
   const al = Math.hypot(a[0], a[1], a[2]) || 1;
   const u: V3 = [a[0] / al, a[1] / al, a[2] / al];
   const v: V3 = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
-  const radius = length_m * Math.tan(halfAngle);
-  const at = (phi: number): V3 => [
-    apex[0] - d[0] * length_m + radius * (u[0] * Math.cos(phi) + v[0] * Math.sin(phi)),
-    apex[1] - d[1] * length_m + radius * (u[1] * Math.cos(phi) + v[1] * Math.sin(phi)),
-    apex[2] - d[2] * length_m + radius * (u[2] * Math.cos(phi) + v[2] * Math.sin(phi)),
-  ];
-  const rays: V3[] = [];
-  for (let i = 0; i < count; i++) rays.push(at((2 * Math.PI * i) / count));
-  const ring: V3[] = [];
-  const steps = Math.max(24, count * 4);
-  for (let i = 0; i <= steps; i++) ring.push(at((2 * Math.PI * i) / steps));
-  return { rays, ring };
+  const n = (CONE_RINGS + 1) * (CONE_POINTS + 1);
+  const positions = new Float32Array(n * 3);
+  const normals = new Float32Array(n * 3);
+  const along = new Float32Array(n * 2);
+  const [tan, sin, cos] = [Math.tan(halfAngle), Math.sin(halfAngle), Math.cos(halfAngle)];
+  let k = 0;
+  for (let i = 0; i <= CONE_RINGS; i++) {
+    const t = i / CONE_RINGS;
+    const back = length_m * t;
+    for (let j = 0; j <= CONE_POINTS; j++, k++) {
+      const phi = (2 * Math.PI * j) / CONE_POINTS;
+      const [c, s] = [Math.cos(phi), Math.sin(phi)];
+      for (let m = 0; m < 3; m++) {
+        const out = u[m]! * c + v[m]! * s;
+        positions[3 * k + m] = apex[m]! - origin[m]! - d[m]! * back + back * tan * out;
+        normals[3 * k + m] = out * cos + d[m]! * sin;
+      }
+      along[2 * k] = t;
+      along[2 * k + 1] = j / CONE_POINTS;
+    }
+  }
+  return { positions, normals, along };
 }

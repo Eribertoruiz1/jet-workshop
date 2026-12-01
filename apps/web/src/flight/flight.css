@@ -625,14 +625,6 @@ body.flight-body {
   stroke-width: 3;
 }
 
-.flight-hud-edge path.flight-hud-cone {
-  stroke-width: 2.6;
-}
-
-.flight-hud-ink path.flight-hud-cone {
-  stroke-width: 0.9;
-}
-
 .flight-hud-label {
   fill: var(--hud-ink);
   stroke: var(--hud-edge);

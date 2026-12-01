@@ -6,7 +6,7 @@
  */
 
 import type { TestedWingId } from "@jet-workshop/physics";
-import { DT, initialState, step, type Aircraft, type FlightState } from "@jet-workshop/physics/flight";
+import { DT, initialState, observe, step, type Aircraft, type FlightState } from "@jet-workshop/physics/flight";
 import { defaultDesign, type Design } from "../Hangar.tsx";
 import { LANDING_RUNWAY_START_M, SCENARIO } from "../scenario.ts";
 import type { AircraftLayout } from "./aircraft/parts.ts";
@@ -14,6 +14,7 @@ import { HANGAR, type CameraPose } from "./camera.ts";
 import { failureCamera, failureOf } from "./failure.ts";
 import { CRUISE, DIVE, DROP, GATE1, SNAP, crossing, type FlightScript } from "./scripts.ts";
 import type { SceneFrame } from "./stage.ts";
+import { machCone } from "./symbols.ts";
 import { failureSceneFrame, flightCamera, flightFrame, hangarFrame, viewStart, viewStep, type CameraKind, type ViewState } from "./view.ts";
 import type { RunwayBox } from "./world/layout.ts";
 
@@ -93,6 +94,8 @@ export const SHOTS: Record<string, Shot> = {
   "flyby-low": { design: CROSSING.design, script: CROSSING, time_s: 26, camera: "flyby" },
   "flight-cruise-chase": { design: CRUISE.design, script: CRUISE, time_s: 240, camera: "chase" },
   "flight-mach1": { design: GATE1.design, script: GATE1, time_s: 59, camera: fixed([-0.4, 0.5, -3.4], [0.1, 0.1, 0], 46), forces: true },
+  "flight-mach13": { design: GATE1.design, script: GATE1, time_s: 118, camera: fixed([-0.2, 0.55, -3.9], [0.15, 0.1, 0], 46), forces: true },
+  "flight-mach1-chase": { design: GATE1.design, script: GATE1, time_s: 59, camera: "chase", forces: true },
   // A flight that ends on the ground beyond the runway.
   "flight-failure": { design: DIVE.design, script: DIVE, time_s: 90, after_s: 2.6 },
   "flight-wing-failure": { design: SNAP.design, script: SNAP, time_s: 90, after_s: 0.9 },
@@ -143,5 +146,6 @@ export function shotFrame(shot: Shot, ctx: ShotContext, fuel_kg: number): { fram
   const failure = after > 0 ? failureOf(state, ctx.aircraft) : null;
   if (failure) return { frame: failureSceneFrame(failure, failureCamera(failure), after, flown.view, state.t + after), state, camera: null, throttle: flown.throttle, view: flown.view, held: true };
   const camera = typeof shot.camera === "function" ? shot.camera(ctx, state) : flightCamera(state, flown.view, ctx.layout, ctx.runways, { camera: shot.camera ?? "chase" });
-  return { frame: flightFrame(state, camera, shot.modelLayer === true, flown.view, state.t + after), state, camera: typeof shot.camera === "function" ? null : (shot.camera ?? "chase"), throttle: flown.throttle, view: flown.view, held: state.outcome !== null && state.outcome.kind !== "landed" };
+  const cone = machCone(observe(state, ctx.aircraft), ctx.aircraft, state, ctx.layout.axisHeight_m, shot.forces === true);
+  return { frame: flightFrame(state, camera, shot.modelLayer === true, flown.view, state.t + after, cone), state, camera: typeof shot.camera === "function" ? null : (shot.camera ?? "chase"), throttle: flown.throttle, view: flown.view, held: state.outcome !== null && state.outcome.kind !== "landed" };
 }

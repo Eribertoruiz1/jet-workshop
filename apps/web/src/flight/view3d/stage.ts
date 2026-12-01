@@ -45,6 +45,7 @@ import { createBillows, type Billows } from "./world/billows.ts";
 import { createBuildings, updateSite, type Buildings, type SiteUniforms } from "./world/buildings.ts";
 import { SHADOW_MASK_SIZE, createGround, type Ground, type GroundShadow } from "./world/ground.ts";
 import { runwayBoxes } from "./world/layout.ts";
+import { createMachCone, type ConeFrame, type MachCone } from "./world/machCone.ts";
 import { MAX_SITE_BOXES } from "./world/site.ts";
 import { createSky, type Sky } from "./world/sky.ts";
 import { createTrails, type Puff, type TrailPoint, type Trails } from "./world/trails.ts";
@@ -93,6 +94,8 @@ export interface SceneFrame {
   readonly modelLayer: boolean;
   /** What the flight has left in the air, at a time of the flight: dust and contrail (drawing driven by the model) */
   readonly effects?: { readonly time_s: number; readonly dust: readonly Puff[]; readonly contrail: readonly TrailPoint[] };
+  /** The Mach cone of the forces layer; none at Mach 1 or below */
+  readonly cone?: ConeFrame | null;
   /** The held picture after a failure (drawing): the pieces, what they raise and the mark they leave */
   readonly failure?: FailureFrame;
 }
@@ -158,6 +161,8 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
   const smokeColour = new Color(SCENE_COLOURS.smoke);
   const billows: Billows = createBillows(sun, SUN_ELEVATION, skyE, desert, [smokeColour.r, smokeColour.g, smokeColour.b]);
   scene.add(billows.object);
+  const cone: MachCone = createMachCone();
+  scene.add(cone.object);
   const bufferSize = new Vector2();
 
   // The sun: the scene's one light. It follows the aircraft, and its shadow map covers the aircraft only (the aircraft's shadow on itself).
@@ -350,6 +355,7 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
       }
       ground.update(origin, eye, shadow, frame.failure?.scar ?? null);
       billows.update(frame.failure?.billows ?? [], origin, eye);
+      cone.update(frame.cone ?? null, origin, eye, (light.intensity + skyE[1]) / Math.PI);
       renderer.getDrawingBufferSize(bufferSize);
       trails.update(frame.effects?.dust ?? [], frame.effects?.contrail ?? [], frame.effects?.time_s ?? 0, origin, eye, bufferSize.y, frame.camera.fovDeg, SUN_ELEVATION, skyE, desert);
       scene.environment = sky.update(frame.camera.position, frame.aircraft.position[1]);
@@ -380,6 +386,7 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
       wreck?.dispose();
       wreckMaterials.dispose();
       billows.dispose();
+      cone.dispose();
       disposeAircraftMaterials(materials);
       paint.dispose();
       ground.dispose();

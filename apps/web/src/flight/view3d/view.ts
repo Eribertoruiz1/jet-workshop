@@ -16,6 +16,7 @@ import { failureFrame, type Failure } from "./failure.ts";
 import { poseOf, velocityOf, type PlanarState, type Quat, type V3 } from "./pose.ts";
 import type { SceneFrame } from "./stage.ts";
 import { nearestRunway, type RunwayBox } from "./world/layout.ts";
+import type { ConeFrame } from "./world/machCone.ts";
 import { towerEye } from "./world/site.ts";
 import { skylineFrom } from "./world/terrain.ts";
 import { CONTRAIL_LIFE_S, DUST_LIFE_S, MAX_PUFFS, MAX_TRAIL, type Puff, type TrailPoint } from "./world/trails.ts";
@@ -142,9 +143,9 @@ export function flightCamera(state: PlanarState, view: ViewState, layout: Pick<A
 }
 
 /** A frame of the flight: the aircraft where the model says, a camera, and what the flight has left in the air at a time of the flight. */
-export function flightFrame(state: PlanarState, camera: CameraPose, modelLayer = false, view: ViewState = viewStart, time_s = 0): SceneFrame {
+export function flightFrame(state: PlanarState, camera: CameraPose, modelLayer = false, view: ViewState = viewStart, time_s = 0, cone: ConeFrame | null = null): SceneFrame {
   const pose = poseOf(state);
-  return { aircraft: { position: pose.position, quaternion: pose.quaternion }, camera, gear: gearExtension(state.h), crew: true, modelLayer, effects: { time_s, dust: view.dust, contrail: view.contrail } };
+  return { aircraft: { position: pose.position, quaternion: pose.quaternion }, camera, gear: gearExtension(state.h), crew: true, modelLayer, effects: { time_s, dust: view.dust, contrail: view.contrail }, cone };
 }
 
 /** The held picture after a failure, `t` seconds after the model stopped. The state is read, never changed. */

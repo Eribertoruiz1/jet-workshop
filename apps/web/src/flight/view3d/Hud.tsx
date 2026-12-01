@@ -13,7 +13,7 @@ import { t, type Lang, type StringKey } from "../strings.ts";
  * Every figure comes from `observe`, and each symbol from a variable of the
  * model: the horizon line and the path marker from where the level direction
  * and the direction of flight fall on the screen; the arrows from the four
- * forces and their sum; the cone from asin(1 / M).
+ * forces and their sum. The Mach cone is a surface of the scene (machCone.ts).
  */
 
 /** A point of the picture, in pixels from its top left. */
@@ -39,8 +39,8 @@ export interface HudFrame {
   readonly horizon: Px | null;
   /** Where the direction of flight falls */
   readonly marker: Px | null;
-  /** The forces layer: the four forces, their sum and, above Mach 1, the cone as lines */
-  readonly forces: { readonly lift: ArrowPx; readonly drag: ArrowPx; readonly thrust: ArrowPx; readonly weight: ArrowPx; readonly sum: ArrowPx; readonly cone: readonly (readonly Px[])[] } | null;
+  /** The forces layer: the four forces and their sum */
+  readonly forces: { readonly lift: ArrowPx; readonly drag: ArrowPx; readonly thrust: ArrowPx; readonly weight: ArrowPx; readonly sum: ArrowPx } | null;
 }
 
 export interface HudHandle {
@@ -131,7 +131,6 @@ export const Hud = forwardRef<HudHandle, { lang: Lang }>(function Hud({ lang }, 
             f.marker ? `M${n(f.marker.x - 22)},${n(f.marker.y)}h14m16,0h14M${n(f.marker.x)},${n(f.marker.y - 8)}v-9M${n(f.marker.x + 8)},${n(f.marker.y)}a8,8 0 1,0 -16,0a8,8 0 1,0 16,0` : "",
           );
           for (const k of ARROWS) attr(`arrow-${k}-${layer}`, "d", f.forces ? arrowPath(f.forces[k]) : "");
-          attr(`cone-${layer}`, "d", f.forces ? f.forces.cone.map((line) => line.map((p, i) => `${i ? "L" : "M"}${n(p.x)},${n(p.y)}`).join("")).join("") : "");
         }
         for (const k of ARROWS) {
           const a = f.forces?.[k];
@@ -153,7 +152,6 @@ export const Hud = forwardRef<HudHandle, { lang: Lang }>(function Hud({ lang }, 
       <svg ref={keep("symbols") as (e: SVGSVGElement | null) => void} className="flight-hud-symbols" aria-hidden="true" preserveAspectRatio="none">
         {(["edge", "ink"] as const).map((layer) => (
           <g key={layer} className={`flight-hud-${layer}`}>
-            <path ref={keep(`cone-${layer}`)} className="flight-hud-cone" />
             <path ref={keep(`horizon-${layer}`)} />
             <path ref={keep(`marker-${layer}`)} />
             {ARROWS.map((k) => (
