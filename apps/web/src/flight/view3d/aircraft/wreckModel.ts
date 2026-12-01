@@ -7,6 +7,7 @@
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, DynamicDrawUsage, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Vector3, type Material } from "three";
 import { SCRAPS, type PiecePose, type Scrap } from "../failure.ts";
 import { toRender, type V3 } from "../pose.ts";
+import { OVER_LAYER } from "../renderer.ts";
 import { SHADOW_LAYER, type AircraftMaterials } from "./model.ts";
 import { PIECE_IDS, type Piece, type PieceId } from "./wreck.ts";
 
@@ -89,7 +90,10 @@ export function buildWreckModel(pieces: ReadonlyMap<PieceId, Piece>, materials: 
       m.layers.enable(SHADOW_LAYER);
       m.castShadow = material !== "glass";
       m.receiveShadow = material !== "glass";
-      if (material === "glass") m.renderOrder = 2;
+      if (material === "glass") {
+        m.renderOrder = 2;
+        m.layers.set(OVER_LAYER);
+      }
       group.add(m);
       meshes.push({ mesh: m, base });
     }

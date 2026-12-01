@@ -7,6 +7,7 @@ import { BufferAttribute, BufferGeometry, Color, DoubleSide, Group, Mesh, MeshPh
 import type { Aircraft } from "@jet-workshop/physics/flight";
 import { aircraftLayout, aircraftParts, type AircraftLayout, type Hinge, type MaterialKey, type Part } from "./parts.ts";
 import type { Paint, PaintColours } from "./paint.ts";
+import { OVER_LAYER } from "../renderer.ts";
 import type { MeshData } from "./surfaces.ts";
 
 /**
@@ -135,7 +136,11 @@ export function buildAircraftModel(ac: Aircraft, materials: AircraftMaterials): 
     mesh.layers.enable(SHADOW_LAYER);
     mesh.castShadow = part.material !== "glass";
     mesh.receiveShadow = part.material !== "glass";
-    if (part.material === "glass") mesh.renderOrder = 2;
+    if (part.material === "glass") {
+      mesh.renderOrder = 2;
+      mesh.layers.set(OVER_LAYER);
+      mesh.layers.enable(SHADOW_LAYER);
+    }
     if (part.kind === "dressing") dressing.push({ mesh, part });
     if (part.crew) crew.push(mesh);
     if (part.name === "wing" || part.name.startsWith("light-")) wing.push(mesh);

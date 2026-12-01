@@ -48,11 +48,13 @@ export function Photo({ name, build }: { name: string; build: (design: Design) =
         const tone = params.get("tone") as ToneCurve | null;
         const exposure = Number(params.get("exposure"));
         const look = params.get("look")?.split(",").map(Number);
+        const began = performance.now();
         stage = createStage(canvas, SCENARIO, {
           depth,
           preserve: true,
           probes: shot.probes === true && !params.has("plain"),
           plain: params.has("plain"),
+          clear: params.has("clear"),
           ...(tone ? { tone } : {}),
           ...(exposure > 0 ? { exposure } : {}),
           ...(look && look.length === 2 && look.every((x) => x > 0) ? { look: [look[0]!, look[1]!] as const } : {}),
@@ -63,7 +65,9 @@ export function Photo({ name, build }: { name: string; build: (design: Design) =
         const layout = stage.layout();
         if (!layout) throw new Error("no layout");
         const { frame, state, camera, throttle, view, held } = shotFrame(shot, { aircraft, layout, runways: runwayBoxes(SCENARIO), params }, fuelLoad(shot.design, aircraft));
+        const built = performance.now();
         stage.draw(frame);
+        publish({ ms: { stage: Math.round(built - began), firstFrame: Math.round(performance.now() - built) } });
         const o = state ? observe(state, aircraft) : null;
         if (state && o && hudRef.current) {
           const marks = symbols(stage.project, state, o, aircraft, state, layout.axisHeight_m, width, height, { camera: camera ?? "tower", forces: shot.forces === true && !held });

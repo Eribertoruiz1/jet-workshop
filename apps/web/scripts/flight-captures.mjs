@@ -83,7 +83,7 @@ async function photo(b, base, name, query = "", file = `${name}${query.replace(/
   const path = join(outDir, `${b.kind}-${file}.png`);
   const png = await b.page.screenshot({ path, type: "png" });
   if (!report.browsers[b.kind]) report.browsers[b.kind] = said.info;
-  report.shots.push({ browser: b.kind, name, query, file: relative(path), renderer: said.info?.renderer, depth: said.info?.depth, calls: said.stats?.calls, triangles: said.stats?.triangles, state: said.state });
+  report.shots.push({ browser: b.kind, name, query, file: relative(path), renderer: said.info?.renderer, depth: said.info?.depth, calls: said.stats?.calls, triangles: said.stats?.triangles, ms: said.ms, state: said.state });
   return { png, said, path };
 }
 
@@ -514,7 +514,7 @@ const summary = {
   flights: report.flights,
   checks: report.checks,
   console: report.console,
-  shots: report.shots.map((s) => `${s.file} calls ${s.calls ?? "-"} triangles ${s.triangles ?? "-"}`),
+  shots: report.shots.map((s) => `${s.file} calls ${s.calls ?? "-"} triangles ${s.triangles ?? "-"}${s.ms ? ` stage ${s.ms.stage} ms, first frame ${s.ms.firstFrame} ms` : ""}`),
   ...(report.error ? { error: report.error } : {}),
 };
 process.stdout.write(JSON.stringify(summary, null, 2) + "\n");
