@@ -213,6 +213,7 @@ export function Flight({
     if (preparing) return;
     let raf = 0;
     const frameTimes: number[] = [];
+    const frameHeights: number[] = [];
     const pal = palette();
     const frame = (now: number): void => {
       const s = sim.current;
@@ -274,8 +275,11 @@ export function Flight({
         hudRef.current?.update({ obs: o, ended: held && s.cur.outcome ? OUTCOME_TITLE[s.cur.outcome.kind] : null, throttle: input.current.throttle, toRunway_m: toLandingRunway(s.cur.x), width: w, height: h, ...symbols(stage.project, s.cur, o, aircraft, drawn, layout.axisHeight_m, w, h, held ? { camera: "tower", forces: false } : tg) });
         if (DEV) {
           // For the capture script: what the last frame cost, and the time between frames of a scripted flight.
-          if (script && elapsed > 0 && frameTimes.length < 200000) frameTimes.push(Math.round(elapsed * 1e5) / 100);
-          publish({ frame: { now, steps: s.steps, stats: stage.stats() }, frameTimes });
+          if (script && elapsed > 0 && frameTimes.length < 200000) {
+            frameTimes.push(Math.round(elapsed * 1e5) / 100);
+            frameHeights.push(Math.round(s.cur.h));
+          }
+          publish({ frame: { now, steps: s.steps, stats: stage.stats() }, frameTimes, frameHeights });
         }
       } else {
         const ctx = canvasRef.current?.getContext("2d");

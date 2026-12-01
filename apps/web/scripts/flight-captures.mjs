@@ -1,21 +1,24 @@
 /**
- * Captures and measurements of the 3D flight page (brief 008, "Verificación").
+ * Captures and measurements of the 3D flight page (briefs 008 and 009, "Verificación").
  *
  *   pnpm check:flight3d                                             the whole set
  *   node apps/web/scripts/flight-captures.mjs --shots=a,b [--browser=software]   named photos only, to look at them
  *   node apps/web/scripts/flight-captures.mjs --set=risk            the risk test of the brief
  *   node apps/web/scripts/flight-captures.mjs --set=page            the page as a player sees it
+ *   ... --set=flyby | failures | times                              the fly-by strip, the failures flown in the page, or the frame times alone
  *   ... --no-weight                                                 skips the two builds of the weight check
  *
  * It serves the page with Vite's development server (photo mode exists only
  * in development), opens it with Playwright and writes PNG files and one
  * JSON report under `.cache/flight3d/` (never committed). The whole set also
- * writes the pictures of the checkpoint to `docs/cp/img/008/`, as JPEG, at
- * most 18 of them and 7 MB. Two browsers:
+ * writes the pictures of the checkpoint to `docs/cp/img/009/`, as JPEG, at
+ * most 20 of them and 8 MB; those of brief 008 in `docs/cp/img/008/` stay as
+ * they are: they are the before. Two browsers:
  * - software: headless Chromium drawing WebGL with SwiftShader, the renderer
- *   every machine has, used for the photos and for the determinism check;
- * - gpu: Chromium on the machine's real GPU, used for the page itself, the
- *   frame times and the memory check.
+ *   every machine has, used for the determinism check (and for the photos
+ *   too with `--photos=software`: with the clouds that takes half an hour);
+ * - gpu: Chromium on the machine's real GPU, used for the photos, the page
+ *   itself, the frame times and the memory check.
  * Each reports the renderer it actually got (UNMASKED_RENDERER_WEBGL).
  */
 
@@ -34,19 +37,20 @@ const args = new Map(process.argv.slice(2).map((a) => [a.replace(/^--/, "").spli
 const shots = args.has("shots") ? args.get("shots").split(",") : null;
 const set = shots ? "look" : (args.get("set") ?? "all");
 const outDir = resolve(repoRoot, args.get("out") ?? ".cache/flight3d", set);
-const docDir = resolve(repoRoot, "docs/cp/img/008");
+const docDir = resolve(repoRoot, "docs/cp/img/009");
 mkdirSync(outDir, { recursive: true });
 
 const SIZE = { width: 1920, height: 1080 };
-const SOFTWARE_ARGS = ["--use-gl=angle", "--use-angle=swiftshader-webgl", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"];
+// The software renderer takes many seconds over a frame with clouds: the watchdog that restarts a graphics process that does not answer is off.
+const SOFTWARE_ARGS = ["--use-gl=angle", "--use-angle=swiftshader-webgl", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--disable-gpu-watchdog"];
 const GPU_ARGS = ["--enable-gpu", "--ignore-gpu-blocklist", "--use-angle=d3d11"];
 /** For the frame times: no waiting for the screen's refresh, so a frame takes what it costs. */
 const UNTHROTTLED_ARGS = ["--disable-gpu-vsync", "--disable-frame-rate-limit"];
 const NO_WEBGL_ARGS = ["--disable-3d-apis"];
 /** Written by the graphics driver when a capture reads the frame back from the software renderer: caused by the capture, not by the page. */
 const CAPTURE_NOISE = /GPU stall due to ReadPixels/;
-const MAX_IMAGES = 18;
-const MAX_BYTES = 7 * 1024 * 1024;
+const MAX_IMAGES = 20;
+const MAX_BYTES = 8 * 1024 * 1024;
 
 const report = { set, started: new Date().toISOString(), browsers: {}, shots: [], comparisons: [], flights: [], checks: {}, console: [] };
 const relative = (path) => path.replace(repoRoot, "").replace(/\\/g, "/").replace(/^\//, "");
@@ -252,33 +256,39 @@ async function pageSet(base, kind) {
 
 const percentile = (sorted, p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
 
-/** Check 10: the scripted flight of 60 s at 1920 x 1080 on the real GPU, with the frame rate uncapped so a frame takes what it costs. */
+/** The figures of a list of frame times, ms. */
+function figures(times) {
+  const sorted = [...times].sort((x, y) => x - y);
+  return { frames: sorted.length, median_ms: percentile(sorted, 0.5), p95_ms: percentile(sorted, 0.95), p99_ms: percentile(sorted, 0.99), longest_ms: sorted[sorted.length - 1] };
+}
+
+/**
+ * Frame times at 1920 x 1080 on the real GPU, with the frame rate uncapped so a frame takes what it costs (check 10 of brief 008, 11 of
+ * 009): the scripted flight of 60 s, and the same flight going on up through the cumulus, from below their lowest base to above their
+ * highest top.
+ */
 async function frameTimes(base) {
   const b = await launch("gpu", UNTHROTTLED_ARGS);
   await b.page.goto(`${base}flight.html?script=gate1`, { waitUntil: "load" });
-  await b.page.waitForFunction(() => window.__flight3d?.t60 !== undefined, null, { timeout: 240000 });
-  const said = await b.page.evaluate(() => ({ info: window.__flight3d.info, times: window.__flight3d.frameTimes, stats: window.__flight3d.frame?.stats, t60: window.__flight3d.t60 }));
+  await b.page.waitForFunction(() => window.__flight3d?.t120 !== undefined, null, { timeout: 300000 });
+  const said = await b.page.evaluate(() => ({ info: window.__flight3d.info, times: window.__flight3d.frameTimes, heights: window.__flight3d.frameHeights, stats: window.__flight3d.frame?.stats, t60: window.__flight3d.t60 }));
   await close(b);
   // The first second holds the compilation of the shaders.
   let skipped = 0;
   let i = 0;
   while (i < said.times.length && skipped < 1000) skipped += said.times[i++];
-  const times = said.times.slice(i).sort((x, y) => x - y);
+  let clock = 0;
+  const first = [];
+  const clouds = [];
+  for (; i < said.times.length; i++) {
+    clock += said.times[i];
+    if (clock <= 59000) first.push(said.times[i]);
+    if (said.heights[i] >= 2300 && said.heights[i] <= 5000) clouds.push(said.times[i]);
+  }
   const software = /swiftshader|llvmpipe|basic render/i.test(said.info?.renderer ?? "");
-  return {
-    renderer: said.info?.renderer,
-    measured: !software,
-    size: `${SIZE.width} x ${SIZE.height}`,
-    frames: times.length,
-    median_ms: percentile(times, 0.5),
-    p95_ms: percentile(times, 0.95),
-    p99_ms: percentile(times, 0.99),
-    longest_ms: times[times.length - 1],
-    limit_ms: 16.7,
-    pass: !software && percentile(times, 0.95) <= 16.7,
-    lastFrame: said.stats,
-    flownTo: said.t60,
-  };
+  const limit = 16.7;
+  const [flight, crossing] = [figures(first), figures(clouds)];
+  return { renderer: said.info?.renderer, measured: !software, size: `${SIZE.width} x ${SIZE.height}`, limit_ms: limit, flight, crossingTheClouds: crossing, pass: !software && flight.p95_ms <= limit && crossing.p95_ms <= limit, lastFrame: said.stats, flownTo: said.t60 };
 }
 
 /** Check 11: three flights in a row, back to the hangar between them; what is alive on the GPU must not grow. */
@@ -294,6 +304,11 @@ async function memory(base) {
     await b.page.keyboard.down("w");
     await b.page.waitForTimeout(2500);
     await b.page.keyboard.up("w");
+    // The three cameras first: what only one of them sees is sent to the GPU the first time it is seen.
+    for (let c = 0; c < 3; c++) {
+      await b.page.keyboard.press("c");
+      await b.page.waitForTimeout(500);
+    }
     const stats = await b.page.evaluate(() => window.__flight3d.frame?.stats);
     rounds.push({ flight: k, geometries: stats?.geometries, textures: stats?.textures, programs: stats?.programs });
     await b.page.keyboard.press("p");
@@ -408,12 +423,14 @@ function weight() {
   };
 }
 
-/** The whole set of brief 008. */
+/** The whole set: the pictures of brief 008 again, and those of brief 009. */
 async function allSet(base) {
-  const sw = await launch("software");
+  // Named for what it was in brief 008; the photos are the real GPU's now unless asked otherwise.
+  const sw = await launch(args.get("photos") === "software" ? "software" : "gpu");
   const hangar = ["hangar-10-front", "hangar-10-side", "hangar-10-rear", "hangar-35-front", "hangar-35-side", "hangar-35-rear", "hangar-47-front", "hangar-47-side", "hangar-47-rear"];
   const taken = {};
-  for (const name of [...hangar, "hangar-model", "flight-start", "flight-roll", "flight-liftoff", "flight-climb", "flight-cruise", "flight-mach1", "flight-approach", "flight-touchdown", "flight-tower", "flight-failure"]) taken[name] = (await photo(sw, base, name)).png;
+  const single = ["hangar-model", "flight-start", "flight-roll", "flight-liftoff", "flight-climb", "flight-cruise", "flight-mach1", "flight-mach13", "flight-approach", "flight-touchdown", "flight-tower", "flight-tower-roll", "flight-tower-climb", "flight-failure", "flight-wing-failure", "flight-hard-landing", "wing-above", "wing-behind", "wing-below", "clouds-crossing", "clouds-wisps", "apron-above"];
+  for (const name of [...hangar, ...single]) taken[name] = (await photo(sw, base, name)).png;
   // Motion: five frames half a second apart, low over the runway and in the cruise at 10 km.
   const strips = {};
   for (const [name, shotName, t0] of [
@@ -424,28 +441,41 @@ async function allSet(base) {
     for (let k = 0; k < 5; k++) strips[name].push((await photo(sw, base, shotName, `&t=${t0 + 0.5 * k}`, `${name}-${k}`)).png);
     report.comparisons.push({ what: `${name}: first frame against the one half a second later`, ...(await difference(sw, strips[name][0], strips[name][1])) });
   }
-  // Check 9: the same capture twice with the software renderer gives the same picture, pixel for pixel.
-  const again = (await photo(sw, base, "flight-climb", "", "flight-climb-again")).png;
-  const twice = await difference(sw, taken["flight-climb"], again);
-  report.checks.determinism = { shot: "flight-climb", renderer: report.browsers.software?.renderer, identicalBytes: Buffer.compare(taken["flight-climb"], again) === 0, ...twice, pass: twice.max === 0 };
+  // The fly-by camera in the cruise at 10 km: one pass, and how far the aircraft travels across the picture (brief 009, check 3).
+  const pass = await flybyStrip(sw, base, "flyby-cruise", 240, 1);
+  report.checks.flyby = { ...pass.measured, pass: pass.measured.travelled >= pass.measured.limit && pass.measured.cameraStoodStill };
+  // A crash, as it unfolds.
+  const crash = [];
+  for (const after of [0.25, 1, 2.2, 4]) crash.push((await photo(sw, base, "flight-failure", `&after=${after}`)).png);
+  // Check 9: the same capture twice with the software renderer gives the same picture, pixel for pixel. And a crash, which is all drawing.
+  const soft = await launch("software");
+  const once = { climb: (await photo(soft, base, "flight-climb", "", "flight-climb-1")).png, failure: (await photo(soft, base, "flight-failure", "", "flight-failure-1")).png };
+  const again = { climb: (await photo(soft, base, "flight-climb", "", "flight-climb-2")).png, failure: (await photo(soft, base, "flight-failure", "", "flight-failure-2")).png };
+  const climb = await difference(soft, once.climb, again.climb);
+  const failure = await difference(soft, once.failure, again.failure);
+  report.checks.determinism = { shots: ["flight-climb", "flight-failure"], renderer: report.browsers.software?.renderer, identicalBytes: Buffer.compare(once.climb, again.climb) === 0 && Buffer.compare(once.failure, again.failure) === 0, climb, failure, pass: climb.max === 0 && failure.max === 0 };
+  await close(soft);
   // The depth buffer of the risk test, side by side: ordinary 24-bit on the left, reversed floating point on the right.
   const depth = [];
   for (const mode of ["standard", "reversed"]) depth.push((await photo(sw, base, "risk-horizon", `&depth=${mode}&bare=1`)).png);
 
   commit("hangar-three-wings", await sheet(sw, hangar.map((n) => taken[n]), 3, { width: 640, height: 360 }, 0.92));
-  for (const name of ["hangar-47-front", "hangar-model", "flight-start", "flight-roll", "flight-liftoff", "flight-climb", "flight-cruise", "flight-mach1", "flight-approach", "flight-touchdown", "flight-tower", "flight-failure"]) commit(name, await sheet(sw, [taken[name]], 1, SIZE, 0.9));
-  commit("strip-low", await sheet(sw, strips["strip-low"], 5, { width: 640, height: 360 }, 0.92));
-  commit("strip-cruise", await sheet(sw, strips["strip-cruise"], 5, { width: 640, height: 360 }, 0.92));
-  commit("risk-depth-24bit-against-reversed", await sheet(sw, depth, 2, { width: 960, height: 400 }, 0.92, [480, 300, 960, 400]));
+  for (const name of ["flight-start", "flight-liftoff", "flight-climb", "flight-cruise", "flight-mach1", "flight-mach13", "flight-approach", "flight-tower", "flight-tower-roll", "flight-failure", "flight-wing-failure", "flight-hard-landing", "wing-above", "wing-behind", "wing-below", "clouds-crossing"]) commit(name, await sheet(sw, [taken[name]], 1, SIZE, 0.88));
+  commit("strip-flyby", await sheet(sw, pass.pngs, 5, { width: 640, height: 360 }, 0.92));
+  commit("strip-crash", await sheet(sw, crash, 4, { width: 800, height: 450 }, 0.9));
+  // Not committed: the two strips of brief 008 and the depth buffers side by side, kept to look at.
+  writeFileSync(join(outDir, "strip-low.jpg"), await sheet(sw, strips["strip-low"], 5, { width: 640, height: 360 }, 0.92));
+  writeFileSync(join(outDir, "strip-cruise.jpg"), await sheet(sw, strips["strip-cruise"], 5, { width: 640, height: 360 }, 0.92));
+  writeFileSync(join(outDir, "risk-depth.jpg"), await sheet(sw, depth, 2, { width: 960, height: 400 }, 0.92, [480, 300, 960, 400]));
   await close(sw);
 
   // The page itself, on the real GPU.
   const page = await pageSet(base, "gpu");
   const composer = await launch("software");
   commit("page-hangar", await sheet(composer, [page.hangar], 1, SIZE, 0.9));
-  commit("page-side-view", await sheet(composer, [page["flight-side"]], 1, SIZE, 0.9));
   await close(composer);
 
+  report.checks.failures = await failures(base);
   report.checks.frameTimes = await frameTimes(base);
   report.checks.memory = await memory(base);
   const fb = await fallback(base);
@@ -466,6 +496,8 @@ try {
       await photo(b, base, name, query.length ? `&${query.join("&")}` : "");
     }
     await close(b);
+  } else if (set === "times") {
+    report.checks.frameTimes = await frameTimes(base);
   } else if (set === "failures") {
     report.checks.failures = await failures(base);
   } else if (set === "flyby") {
@@ -501,7 +533,7 @@ if (set === "all" && !failed && !args.has("no-weight")) {
 
 if (set === "all") {
   const bytes = committed.reduce((a, f) => a + f.bytes, 0);
-  report.checks.pictures = { count: committed.length, bytes, megabytes: Math.round((bytes / 1048576) * 100) / 100, limit: `${MAX_IMAGES} pictures, 7 MB`, pass: committed.length <= MAX_IMAGES && bytes <= MAX_BYTES, files: committed };
+  report.checks.pictures = { count: committed.length, bytes, megabytes: Math.round((bytes / 1048576) * 100) / 100, limit: `${MAX_IMAGES} pictures, 8 MB`, pass: committed.length <= MAX_IMAGES && bytes <= MAX_BYTES, files: committed };
   report.checks.console = { messages: report.console.length, pass: report.console.length === 0 };
 }
 report.finished = new Date().toISOString();

@@ -67,14 +67,14 @@ const threeQuarter = fixed([-1.6, 0.25, -1.9], [0.2, 0.12, 0], 42);
 export const SHOTS: Record<string, Shot> = {
   // The hangar: each wing, from three sides.
   "hangar-35-front": { design: withWing("35"), hangar: { yawDeg: HANGAR.startYawDeg } },
-  "hangar-35-side": { design: withWing("35"), hangar: { yawDeg: 95, elevationDeg: 6 } },
-  "hangar-35-rear": { design: withWing("35"), hangar: { yawDeg: 215, elevationDeg: 16 } },
-  "hangar-47-front": { design: withWing("47"), hangar: { yawDeg: 55, elevationDeg: 22 } },
-  "hangar-47-side": { design: withWing("47"), hangar: { yawDeg: 90, elevationDeg: 5 } },
-  "hangar-47-rear": { design: withWing("47"), hangar: { yawDeg: 230, elevationDeg: 12 } },
-  "hangar-10-front": { design: withWing("10.8"), hangar: { yawDeg: 20, elevationDeg: 8 } },
-  "hangar-10-side": { design: withWing("10.8"), hangar: { yawDeg: 100, elevationDeg: 30 } },
-  "hangar-10-rear": { design: withWing("10.8"), hangar: { yawDeg: 200, elevationDeg: 10 } },
+  "hangar-35-side": { design: withWing("35"), hangar: { yawDeg: 176, elevationDeg: 6 } },
+  "hangar-35-rear": { design: withWing("35"), hangar: { yawDeg: 296, elevationDeg: 16 } },
+  "hangar-47-front": { design: withWing("47"), hangar: { yawDeg: 136, elevationDeg: 22 } },
+  "hangar-47-side": { design: withWing("47"), hangar: { yawDeg: 171, elevationDeg: 5 } },
+  "hangar-47-rear": { design: withWing("47"), hangar: { yawDeg: 311, elevationDeg: 12 } },
+  "hangar-10-front": { design: withWing("10.8"), hangar: { yawDeg: 101, elevationDeg: 8 } },
+  "hangar-10-side": { design: withWing("10.8"), hangar: { yawDeg: 181, elevationDeg: 30 } },
+  "hangar-10-rear": { design: withWing("10.8"), hangar: { yawDeg: 281, elevationDeg: 10 } },
   "hangar-model": { design: withWing("35"), hangar: { yawDeg: HANGAR.startYawDeg, elevationDeg: 14 }, modelLayer: true },
 
   // The first flight, from the first runway to the second.
@@ -94,7 +94,7 @@ export const SHOTS: Record<string, Shot> = {
   "flyby-low": { design: CROSSING.design, script: CROSSING, time_s: 26, camera: "flyby" },
   "flight-cruise-chase": { design: CRUISE.design, script: CRUISE, time_s: 240, camera: "chase" },
   "flight-mach1": { design: GATE1.design, script: GATE1, time_s: 59, camera: fixed([-0.4, 0.5, -3.4], [0.1, 0.1, 0], 46), forces: true },
-  "flight-mach13": { design: GATE1.design, script: GATE1, time_s: 118, camera: fixed([-0.2, 0.55, -3.9], [0.15, 0.1, 0], 46), forces: true },
+  "flight-mach13": { design: GATE1.design, script: GATE1, time_s: 127, camera: fixed([-0.2, 0.55, -3.9], [0.15, 0.1, 0], 46), forces: true },
   "flight-mach1-chase": { design: GATE1.design, script: GATE1, time_s: 59, camera: "chase", forces: true },
   // A flight that ends on the ground beyond the runway.
   "flight-failure": { design: DIVE.design, script: DIVE, time_s: 90, after_s: 2.6 },
