@@ -29,6 +29,8 @@ export const BASE_CODE = { from_m: 2400, span_m: 1200 } as const;
 export const DEPTH_CODE_M = 1600;
 /** Wisps: between these heights, m, one bundle of threads at most in each cell of the air: so long along the route and so long across it. */
 export const WISPS = { from_m: 9000, to_m: 11000, cellX_m: 2048, cellZ_m: 8192 } as const;
+/** The list is moved this far to the right of the route, so that the route goes through one of the clouds, 25 km along it. Drawing. */
+const FIELD_ASIDE_M = 1705;
 /** Cells of the field a side, each with one group of clouds at most. */
 const CELLS = 24;
 
@@ -79,7 +81,7 @@ export function cumulusList(): Cumulus[] {
       const size = 0.3 + 0.7 * draw[1] ** 1.5;
       const radius = 1480 * size;
       const x = (i + 0.15 + 0.7 * draw[2]) * cell;
-      const z = (j + 0.15 + 0.7 * draw[3]) * cell;
+      const z = wrap((j + 0.15 + 0.7 * draw[3]) * cell + FIELD_ASIDE_M, CLOUD_FIELD_M);
       // The bases of a region are at one level, within a few tens of metres; the level changes slowly over the field.
       const base = CUMULUS.baseMin_m + 250 + (CUMULUS.baseMax_m - CUMULUS.baseMin_m - 500) * (0.07 * draw[4] + 0.93 * (0.5 + 0.5 * Math.sin((2 * Math.PI * (i - j)) / CELLS)));
       const depth = Math.min(CUMULUS.tallest_m, (200 + 820 * size) * (0.75 + 0.45 * draw[5]));

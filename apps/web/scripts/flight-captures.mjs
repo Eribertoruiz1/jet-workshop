@@ -279,7 +279,7 @@ async function frameTimes(base) {
   const b = await launch("gpu", UNTHROTTLED_ARGS);
   await b.page.goto(`${base}flight.html?script=gate1`, { waitUntil: "load" });
   await b.page.waitForFunction(() => window.__flight3d?.t120 !== undefined, null, { timeout: 300000 });
-  const said = await b.page.evaluate(() => ({ info: window.__flight3d.info, times: window.__flight3d.frameTimes, heights: window.__flight3d.frameHeights, stats: window.__flight3d.frame?.stats, t60: window.__flight3d.t60 }));
+  const said = await b.page.evaluate(() => ({ info: window.__flight3d.info, times: window.__flight3d.frameTimes, heights: window.__flight3d.frameHeights, along: window.__flight3d.frameAlong, stats: window.__flight3d.frame?.stats, t60: window.__flight3d.t60 }));
   await close(b);
   // The first second holds the compilation of the shaders.
   let skipped = 0;
@@ -288,15 +288,18 @@ async function frameTimes(base) {
   let clock = 0;
   const first = [];
   const clouds = [];
+  const within = [];
   for (; i < said.times.length; i++) {
     clock += said.times[i];
     if (clock <= 59000) first.push(said.times[i]);
     if (said.heights[i] >= 2300 && said.heights[i] <= 5000) clouds.push(said.times[i]);
+    // The cumulus the route goes through (cloudField.ts): its middle, a little less than its width, from its base to its top.
+    if (Math.abs(said.along[i] - 25247) <= 700 && said.heights[i] >= 3230 && said.heights[i] <= 3900) within.push(said.times[i]);
   }
   const software = /swiftshader|llvmpipe|basic render/i.test(said.info?.renderer ?? "");
   const limit = 16.7;
-  const [flight, crossing] = [figures(first), figures(clouds)];
-  return { renderer: said.info?.renderer, measured: !software, size: `${SIZE.width} x ${SIZE.height}`, limit_ms: limit, flight, crossingTheClouds: crossing, pass: !software && flight.p95_ms <= limit && crossing.p95_ms <= limit, lastFrame: said.stats, flownTo: said.t60 };
+  const [flight, crossing, inside] = [figures(first), figures(clouds), figures(within)];
+  return { renderer: said.info?.renderer, measured: !software, size: `${SIZE.width} x ${SIZE.height}`, limit_ms: limit, flight, crossingTheClouds: crossing, insideACumulus: inside, pass: !software && within.length > 0 && flight.p95_ms <= limit && crossing.p95_ms <= limit && inside.p95_ms <= limit, lastFrame: said.stats, flownTo: said.t60 };
 }
 
 /** Check 11: three flights in a row, back to the hangar between them; what is alive on the GPU must not grow. */

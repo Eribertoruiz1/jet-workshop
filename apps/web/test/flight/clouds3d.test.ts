@@ -22,6 +22,13 @@ describe("check 7: the clouds", () => {
     for (const s of seen) expect(s).toBeLessThan(0.15);
   });
 
+  it("has one of its clouds on the route: the aircraft of the measured flight goes through it", () => {
+    let along = 0;
+    for (let x = 23000; x < 28000; x += 10) if (insideDome([x, 3494, 0])) along += 10;
+    console.log(`check 7: at 3494 m, the height the scripted flight goes by at, the route is inside a cumulus over ${along} m`);
+    expect(along).toBeGreaterThan(500);
+  });
+
   it("have their bases between 2500 and 3500 m, and the wisps are between 9 and 11 km", () => {
     const clouds = cumulusList();
     expect(clouds.length).toBeGreaterThan(50);
