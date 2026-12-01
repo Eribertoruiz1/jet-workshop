@@ -37,7 +37,7 @@ describe("the relief of the test range", () => {
       expect(t).toBeGreaterThan(1000);
       expect(t).toBeLessThanOrEqual(2500);
     }
-  });
+  }, 20000); // nearly half a million samples: on a busy machine it takes longer than the default 5 s
 
   it("repeats along the route at its period and nowhere before", () => {
     for (const [x, z] of [

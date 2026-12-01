@@ -61,14 +61,16 @@ export function Photo({ name, build }: { name: string; build: (design: Design) =
         stage.setAircraft(aircraft);
         const layout = stage.layout();
         if (!layout) throw new Error("no layout");
-        const { frame, state, camera, throttle } = shotFrame(shot, { aircraft, layout, runways: runwayBoxes(SCENARIO), params }, fuelLoad(shot.design, aircraft));
+        const { frame, state, camera, throttle, view } = shotFrame(shot, { aircraft, layout, runways: runwayBoxes(SCENARIO), params }, fuelLoad(shot.design, aircraft));
         stage.draw(frame);
         const o = state ? observe(state, aircraft) : null;
         if (state && o && hudRef.current) {
           const marks = symbols(stage.project, state, o, aircraft, state, layout.axisHeight_m, width, height, { camera: camera ?? "tower", forces: shot.forces === true });
           hudRef.current.update({ obs: o, throttle, toRunway_m: toLandingRunway(state.x), width, height, ...marks });
         }
-        publish({ shot: name, info: stage.info, stats: stage.stats(), state: state && o ? { t: state.t, x: state.x, h: state.h, theta: state.theta, mach: o.mach, speed_m_s: o.speed_m_s, phase: state.phase, outcome: state.outcome?.kind ?? null } : null });
+        // Where the middle of the aircraft fell on the picture, and where the fly-by camera stands: the capture script measures the pass with them.
+        const centre = state ? stage.project([state.x, state.h + layout.axisHeight_m, 0]) : null;
+        publish({ shot: name, centre, flyby: view?.flyby ?? null, velocity: state ? [state.vx, state.vz] : null, info: stage.info, stats: stage.stats(), state: state && o ? { t: state.t, x: state.x, h: state.h, theta: state.theta, mach: o.mach, speed_m_s: o.speed_m_s, phase: state.phase, outcome: state.outcome?.kind ?? null } : null });
         document.documentElement.dataset.scene = "ready";
       } catch (e) {
         fail(e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e));

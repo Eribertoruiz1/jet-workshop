@@ -28,7 +28,9 @@ export interface TrailPoint {
 export const DUST_LIFE_S = 5.5;
 export const CONTRAIL_LIFE_S = 55;
 export const MAX_PUFFS = 160;
-export const MAX_TRAIL = 448;
+export const MAX_TRAIL = 1120;
+/** The contrail starts to show at the first of these ages, s, and is whole at the second. The first is the time between two of its points (view.ts). */
+export const CONTRAIL_FORMS_S = [0.05, 0.24] as const;
 
 const DUST_VERTEX = /* glsl */ `
 attribute vec3 puff; // age over life, strength, seed
@@ -58,8 +60,8 @@ void main() {
 `;
 
 const TRAIL_VERTEX = /* glsl */ `
-attribute vec3 trail; // across (-1 to 1), age over life, strength
-varying vec3 vTrail;
+attribute vec4 trail; // across (-1 to 1), age in s, strength, when it was laid in s (fixed for the point: the billows stay where they formed)
+varying vec4 vTrail;
 void main() {
   vTrail = trail;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
@@ -68,12 +70,34 @@ void main() {
 
 const TRAIL_FRAGMENT = /* glsl */ `
 precision highp float;
-varying vec3 vTrail;
+const float TRAIL_LIFE = ${CONTRAIL_LIFE_S}.0;
+const vec2 TRAIL_FORMS = vec2(${CONTRAIL_FORMS_S[0]}, ${CONTRAIL_FORMS_S[1]});
+varying vec4 vTrail;
 uniform vec3 uColour;
+float hash(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
 void main() {
-  float across = 1.0 - vTrail.x * vTrail.x;
-  float alpha = vTrail.z * across * across * smoothstep(0.0, 0.004, vTrail.y) * (1.0 - smoothstep(0.15, 0.85, vTrail.y)) * 0.7;
-  gl_FragColor = vec4(uColour, alpha);
+  float life = vTrail.y / TRAIL_LIFE;
+  // Billows, about as broad as the trail is: fine just behind the nozzle, larger as it spreads.
+  vec2 old = vec2(vTrail.w * 9.0, vTrail.x * 1.7);
+  vec2 young = vec2(vTrail.w * 62.0, vTrail.x * 1.5 + 5.0);
+  float billowOld = 0.6 * noise(old) + 0.28 * noise(old * 2.3 + 7.0) + 0.12 * noise(old * 5.1 + 3.0);
+  float billowYoung = 0.5 * noise(young) + 0.32 * noise(young * 2.1 + 9.0) + 0.18 * noise(young * 4.7 + 2.0);
+  float billow = mix(billowYoung, billowOld, smoothstep(0.8, 5.0, vTrail.y));
+  float edge = abs(vTrail.x) + 0.55 * (billow - 0.5);
+  float across = 1.0 - smoothstep(0.1, 1.0, edge);
+  // It forms a little behind the nozzle. The newest point laid is never older than TRAIL_FORMS.x, so its edge is never seen.
+  float alpha = vTrail.z * across * (0.72 + 0.56 * billow) * smoothstep(TRAIL_FORMS.x, TRAIL_FORMS.y, vTrail.y) * (1.0 - smoothstep(0.15, 0.85, life)) * 0.7;
+  gl_FragColor = vec4(uColour * (0.86 + 0.28 * billow), clamp(alpha, 0.0, 1.0));
 }
 `;
 
@@ -103,7 +127,7 @@ export function createTrails(): Trails {
 
   const trailGeometry = new BufferGeometry();
   const trailPosition = new BufferAttribute(new Float32Array(MAX_TRAIL * 2 * 3), 3).setUsage(DynamicDrawUsage);
-  const trailData = new BufferAttribute(new Float32Array(MAX_TRAIL * 2 * 3), 3).setUsage(DynamicDrawUsage);
+  const trailData = new BufferAttribute(new Float32Array(MAX_TRAIL * 2 * 4), 4).setUsage(DynamicDrawUsage);
   const index = new Uint16Array((MAX_TRAIL - 1) * 6);
   for (let i = 0; i < MAX_TRAIL - 1; i++) index.set([2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2], 6 * i);
   trailGeometry.setAttribute("position", trailPosition);
@@ -159,15 +183,14 @@ export function createTrails(): Trails {
         let sz = dx * vy - dy * vx;
         const sl = Math.hypot(sx, sy, sz) || 1;
         const age = Math.max(0, time_s - p.born);
-        const half = 1.2 + 2.6 * Math.sqrt(age);
+        const half = 0.5 + 2.9 * Math.sqrt(age);
         sx = (sx / sl) * half;
         sy = (sy / sl) * half;
         sz = (sz / sl) * half;
         trailPosition.setXYZ(2 * i, x - sx, y - sy, z - sz);
         trailPosition.setXYZ(2 * i + 1, x + sx, y + sy, z + sz);
-        const life = Math.min(1, age / CONTRAIL_LIFE_S);
-        trailData.setXYZ(2 * i, -1, life, p.strength);
-        trailData.setXYZ(2 * i + 1, 1, life, p.strength);
+        trailData.setXYZW(2 * i, -1, age, p.strength, p.born);
+        trailData.setXYZW(2 * i + 1, 1, age, p.strength, p.born);
       }
       trailPosition.needsUpdate = true;
       trailData.needsUpdate = true;

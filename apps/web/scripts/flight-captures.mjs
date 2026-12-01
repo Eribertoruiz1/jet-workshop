@@ -143,6 +143,26 @@ async function sheet(b, pngs, columns, cell, quality = 0.82, crop = null) {
   return Buffer.from(data, "base64");
 }
 
+/**
+ * The fly-by camera's motion strip: five frames of one pass, `span_s` from the first to the last, the middle one abeam.
+ * Returns the pictures, how far the middle of the aircraft travelled across the picture (a fraction of its width) and whether the camera stood still.
+ */
+async function flybyStrip(b, base, name, t0, span_s) {
+  const first = (await photo(b, base, name, `&t=${t0}`, `${name}-probe`)).said;
+  const abeam = t0 + (first.flyby.position[0] - first.state.x) / first.velocity[0];
+  const pngs = [];
+  const seen = [];
+  for (let k = 0; k < 5; k++) {
+    const t = abeam + span_s * (k / 4 - 0.5);
+    const { png, said } = await photo(b, base, name, `&t=${t.toFixed(4)}`, `${name}-strip-${k}`);
+    pngs.push(png);
+    seen.push({ t: said.state.t, x: said.centre.x, y: said.centre.y, speed_m_s: said.state.speed_m_s, height_m: said.state.h, camera: said.flyby.position });
+  }
+  const xs = seen.map((s) => s.x);
+  const stood = seen.every((s) => JSON.stringify(s.camera) === JSON.stringify(seen[0].camera));
+  return { pngs, measured: { shot: name, frames: seen, travelled: Math.round((Math.max(...xs) - Math.min(...xs)) * 1000) / 1000, limit: 0.4, cameraStoodStill: stood } };
+}
+
 const committed = [];
 /** Writes a picture of the checkpoint. */
 function commit(name, jpeg) {
@@ -413,6 +433,12 @@ try {
       const [name, ...query] = s.split("&");
       await photo(b, base, name, query.length ? `&${query.join("&")}` : "");
     }
+    await close(b);
+  } else if (set === "flyby") {
+    const b = await launch(args.get("browser") ?? "gpu");
+    const { pngs, measured } = await flybyStrip(b, base, args.get("name") ?? "flyby-cruise", Number(args.get("t0") ?? 240), Number(args.get("span") ?? 1));
+    report.checks.flyby = { ...measured, pass: measured.travelled >= measured.limit && measured.cameraStoodStill };
+    writeFileSync(join(outDir, "strip.jpg"), await sheet(b, pngs, 1, { width: 1280, height: 720 }, 0.9));
     await close(b);
   } else if (set === "risk") {
     await riskSet(base);

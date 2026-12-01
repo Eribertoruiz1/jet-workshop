@@ -85,6 +85,9 @@ export const SHOTS: Record<string, Shot> = {
   "flight-tower": { design: CROSSING.design, script: CROSSING, time_s: 31, camera: "tower" },
   // The gate-1 aircraft: the cruise at 10 km and the pass through Mach 1.
   "flight-cruise": { design: CRUISE.design, script: CRUISE, time_s: 240, camera: fixed([3.5, 0.9, -4.5], [-3, 0, 0], 50) },
+  // The fly-by camera in the cruise: the motion strip moves `t` over one pass.
+  "flyby-cruise": { design: CRUISE.design, script: CRUISE, time_s: 240, camera: "flyby" },
+  "flyby-low": { design: CROSSING.design, script: CROSSING, time_s: 26, camera: "flyby" },
   "flight-cruise-chase": { design: CRUISE.design, script: CRUISE, time_s: 240, camera: "chase" },
   "flight-mach1": { design: GATE1.design, script: GATE1, time_s: 59, camera: fixed([-0.4, 0.5, -3.4], [0.1, 0.1, 0], 46), forces: true },
   // A flight that ends on the ground beyond the runway.
@@ -117,11 +120,11 @@ export function fly(ac: Aircraft, fuel_kg: number, script: FlightScript | undefi
 }
 
 /** The frame of a shot. */
-export function shotFrame(shot: Shot, ctx: ShotContext, fuel_kg: number): { frame: SceneFrame; state: FlightState | null; camera: CameraKind | null; throttle: number } {
-  if (shot.hangar) return { frame: hangarFrame(ctx.layout, shot.hangar.yawDeg, shot.hangar.elevationDeg ?? HANGAR.elevationDeg, shot.modelLayer === true), state: null, camera: null, throttle: 0 };
+export function shotFrame(shot: Shot, ctx: ShotContext, fuel_kg: number): { frame: SceneFrame; state: FlightState | null; camera: CameraKind | null; throttle: number; view: ViewState | null } {
+  if (shot.hangar) return { frame: hangarFrame(ctx.layout, shot.hangar.yawDeg, shot.hangar.elevationDeg ?? HANGAR.elevationDeg, shot.modelLayer === true), state: null, camera: null, throttle: 0, view: null };
   // `t` in the address moves the instant: the motion strips are the same shot at five times.
   const flown = fly(ctx.aircraft, fuel_kg, shot.script, num(ctx.params, "t", shot.time_s ?? 0));
   const state = shot.place ? shot.place(flown.state, ctx.params) : flown.state;
   const camera = typeof shot.camera === "function" ? shot.camera(ctx, state) : flightCamera(state, flown.view, ctx.layout, ctx.runways, { camera: shot.camera ?? "chase" });
-  return { frame: flightFrame(state, camera, shot.modelLayer === true, flown.view, state.t + (shot.after_s ?? 0)), state, camera: typeof shot.camera === "function" ? null : (shot.camera ?? "chase"), throttle: flown.throttle };
+  return { frame: flightFrame(state, camera, shot.modelLayer === true, flown.view, state.t + (shot.after_s ?? 0)), state, camera: typeof shot.camera === "function" ? null : (shot.camera ?? "chase"), throttle: flown.throttle, view: flown.view };
 }

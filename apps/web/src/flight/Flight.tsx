@@ -14,7 +14,7 @@ import { SceneSlot } from "./view3d/SceneSlot.tsx";
 import type { FlightScript } from "./view3d/scripts.ts";
 import { symbols } from "./view3d/symbols.ts";
 import type { SceneState } from "./view3d/useStage.ts";
-import { flightCamera, flightFrame, viewBlend, viewStart, viewStep, type CameraKind } from "./view3d/view.ts";
+import { flightCamera, flightFrame, nextCamera, viewBlend, viewStart, viewStep, type CameraKind } from "./view3d/view.ts";
 import { runwayBoxes } from "./view3d/world/layout.ts";
 
 /** Longest real time integrated in one frame, s; longer frames run the flight slower instead of jumping. */
@@ -35,6 +35,7 @@ export const WIDE_PX = 700;
 const LOOK = { yawPerPx: 0.28, pitchPerPx: 0.2, back_s: 0.22 } as const;
 
 const EVIDENCE_KEY: Record<FlightEvidence, StringKey> = { validated: "validated", estimated: "estimated", "no-data": "noData" };
+const CAMERA_KEY: Record<CameraKind, StringKey> = { chase: "cameraChase", flyby: "cameraFlyby", tower: "cameraTower" };
 const DEG = Math.PI / 180;
 
 function cssVar(name: string, fallback: string): string {
@@ -167,7 +168,7 @@ export function Flight({
         setPause(!pausedRef.current);
         return;
       }
-      if (key === "c") setToggles((x) => ({ ...x, camera: x.camera === "chase" ? "tower" : "chase" }));
+      if (key === "c") setToggles((x) => ({ ...x, camera: nextCamera(x.camera) }));
       if (key === "f") setToggles((x) => ({ ...x, forces: !x.forces }));
       if (key === "m") setToggles((x) => ({ ...x, model: !x.model }));
       if (key === "v") setMode((x) => (x === "3d" ? "side" : "3d"));
@@ -375,8 +376,8 @@ export function Flight({
         >
           <Hud ref={hudRef} lang={lang} />
           <div className="flight-hud-switches">
-            <button type="button" onClick={() => setToggles((x) => ({ ...x, camera: x.camera === "chase" ? "tower" : "chase" }))}>
-              {t(lang, toggles.camera === "chase" ? "cameraChase" : "cameraTower")}
+            <button type="button" onClick={() => setToggles((x) => ({ ...x, camera: nextCamera(x.camera) }))}>
+              {t(lang, CAMERA_KEY[toggles.camera])}
             </button>
             <button type="button" aria-pressed={toggles.forces} onClick={() => setToggles((x) => ({ ...x, forces: !x.forces }))}>
               {t(lang, "forcesLayer")}
