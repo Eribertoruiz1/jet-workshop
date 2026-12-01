@@ -4,8 +4,10 @@
  * in its air.
  *
  * Wisps between 9 and 11 km: bundles of fibres, one at most in each cell of
- * the air, that the aircraft flies through. They stand still in the world:
- * there is no wind, and nothing here takes a time. The cirrus of brief 008
+ * the air, in rows to both sides of the route. The route runs between two
+ * rows: seen from near they do not reach the bar (the third picture review),
+ * and an aircraft that cannot turn never comes near one. They stand still in
+ * the world: there is no wind, and nothing here takes a time. The cirrus of brief 008
  * (sky.ts) are above them; those fade out as the aircraft climbs near them,
  * and the wisps fade in.
  *
@@ -21,7 +23,7 @@ export const WISP_FIELD_M = 131072;
 /** Between these heights, m; one bundle at most in each cell of the air, so long along the route and so long across it; and in this share of the cells. */
 export const WISPS = { from_m: 9000, to_m: 11000, cellX_m: 2048, cellZ_m: 8192, share: 0.58 } as const;
 /** A bundle: half width, half depth (a number in 0..1 takes it from the first to the first plus the second), and where its ends fade, m. */
-export const BUNDLE = { wide: [150, 220], deep: [130, 170], aside: 420, sway: 620, lift: 420, slant: 0.07, lean: 0.5, ends: [400, 4000] } as const;
+export const BUNDLE = { wide: [150, 220], deep: [130, 170], aside: 420, sway: 620, lift: 420, slant: 0.07, lean: 0.5, ends: [300, 2700] } as const;
 /** Extinction inside a wisp, 1/m. Set by eye. */
 export const SIGMA_WISP = 0.0021;
 /** Seen from lower than the first of these heights there are none, and from higher than the second there are all. Below, the sky has its cirrus, as it had. */
@@ -33,9 +35,9 @@ export function wispShare(height_m: number): number {
   return k * k * (3 - 2 * k);
 }
 
-/** A place of the world in the field, m. The route runs through the middle of a row of cells, and so through the bundles, not between two rows. */
+/** A place of the world in the field, m. The route (z = 0) is the line between two rows of cells. */
 export function fieldPlace(world_x: number, world_z: number): readonly [number, number] {
-  return [wrap(world_x, WISP_FIELD_M), wrap(world_z + WISPS.cellZ_m / 2, WISP_FIELD_M)];
+  return [wrap(world_x, WISP_FIELD_M), wrap(world_z, WISP_FIELD_M)];
 }
 
 /** What the shader is given of an eye: its place in the field, and its height. `eye` is in the frame whose origin is `origin`. */

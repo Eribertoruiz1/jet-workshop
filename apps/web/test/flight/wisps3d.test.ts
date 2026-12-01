@@ -33,11 +33,10 @@ describe("check 7: the wisps", () => {
     expect([WISPS.from_m, WISPS.to_m]).toEqual([9000, 11000]);
     let most = 0;
     for (let x = 0; x < 40000; x += 37) {
-      expect(wispAt([x, 8999, 0])).toBe(0);
-      expect(wispAt([x, 11001, 0])).toBe(0);
-      most = Math.max(most, wispAt([x, 10000, 0]));
+      expect(wispAt([x, 8999, 4000])).toBe(0);
+      expect(wispAt([x, 11001, 4000])).toBe(0);
+      most = Math.max(most, wispAt([x, 10000, 4000]));
     }
-    // The aircraft does go through some of them, at 10 km.
     expect(most).toBeGreaterThan(0.1);
     // The shader takes its numbers from the same table.
     const shader = readFileSync(new URL("../../src/flight/view3d/world/wisps.ts", import.meta.url), "utf8");
@@ -65,6 +64,16 @@ describe("check 7: the wisps", () => {
     const shader = readFileSync(new URL("../../src/flight/view3d/world/wisps.ts", import.meta.url), "utf8");
     expect(shader).not.toMatch(/uniform float u?[Tt]ime/);
   });
+
+  it("stand to both sides of the route and never near it: the aircraft, which cannot turn, goes between two rows", () => {
+    let nearest = Number.POSITIVE_INFINITY;
+    for (let x = -20000; x < 90000; x += 230)
+      for (let z = -4000; z <= 4000; z += 125)
+        for (let y = 9150; y < 10900; y += 125) if (wispAt([x, y, z]) > 0.02) nearest = Math.min(nearest, Math.abs(z));
+    console.log(`check 7: the nearest a wisp comes to the route is ${nearest} m`);
+    expect(nearest).toBeGreaterThan(1200);
+    expect(nearest).toBeLessThan(4000);
+  }, 60000);
 
   it("are not seen from below, where the sky has its cirrus, and are seen whole from the cruising height", () => {
     expect(wispShare(0)).toBe(0);

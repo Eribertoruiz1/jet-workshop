@@ -291,7 +291,7 @@ async function timedFlight(base, script, mark) {
 
 /**
  * Frame times at 1920 x 1080 on the real GPU (check 10 of brief 008, 11 of 009): the scripted flight of 60 s, and the flight that climbs
- * to 10 km and cruises there among the wisps.
+ * to 10 km and cruises there between the wisps.
  */
 async function frameTimes(base) {
   const first = await timedFlight(base, "gate1", "t60");
@@ -301,7 +301,7 @@ async function frameTimes(base) {
   const climb = figures(second.frames.filter((f) => f.h < 9000).map((f) => f.ms));
   const software = /swiftshader|llvmpipe|basic render/i.test(first.said.info?.renderer ?? "");
   const limit = 16.7;
-  return { renderer: first.said.info?.renderer, measured: !software, size: `${SIZE.width} x ${SIZE.height}`, limit_ms: limit, flight, climbTo9km: climb, amongTheWisps: wisps, pass: !software && wisps.frames > 0 && [flight, climb, wisps].every((x) => x.p95_ms <= limit), lastFrame: second.said.stats, flownTo: { gate1: first.said.at, cruise: second.said.at } };
+  return { renderer: first.said.info?.renderer, measured: !software, size: `${SIZE.width} x ${SIZE.height}`, limit_ms: limit, flight, climbTo9km: climb, betweenTheWisps: wisps, pass: !software && wisps.frames > 0 && [flight, climb, wisps].every((x) => x.p95_ms <= limit), lastFrame: second.said.stats, flownTo: { gate1: first.said.at, cruise: second.said.at } };
 }
 
 /** Check 11: three flights in a row, back to the hangar between them; what is alive on the GPU must not grow. */
@@ -442,7 +442,7 @@ async function allSet(base) {
   const sw = await launch(args.get("photos") === "software" ? "software" : "gpu");
   const hangar = ["hangar-10-front", "hangar-10-side", "hangar-10-rear", "hangar-35-front", "hangar-35-side", "hangar-35-rear", "hangar-47-front", "hangar-47-side", "hangar-47-rear"];
   const taken = {};
-  const single = ["hangar-model", "flight-start", "flight-roll", "flight-liftoff", "flight-climb", "flight-cruise", "flight-mach1", "flight-mach13", "flight-approach", "flight-touchdown", "flight-tower", "flight-tower-roll", "flight-tower-climb", "flight-failure", "flight-wing-failure", "flight-hard-landing", "wing-above", "wing-behind", "wing-below", "wisps-crossing", "wisps-among", "apron-above"];
+  const single = ["hangar-model", "flight-start", "flight-roll", "flight-liftoff", "flight-climb", "flight-cruise", "flight-mach1", "flight-mach13", "flight-approach", "flight-touchdown", "flight-tower", "flight-tower-roll", "flight-tower-climb", "flight-failure", "flight-wing-failure", "flight-hard-landing", "wing-above", "wing-behind", "wing-below", "wisps-cruise", "wisps-among", "apron-above"];
   for (const name of [...hangar, ...single]) taken[name] = (await photo(sw, base, name)).png;
   // Motion: five frames half a second apart, low over the runway and in the cruise at 10 km.
   const strips = {};
@@ -473,7 +473,7 @@ async function allSet(base) {
   for (const mode of ["standard", "reversed"]) depth.push((await photo(sw, base, "risk-horizon", `&depth=${mode}&bare=1`)).png);
 
   commit("hangar-three-wings", await sheet(sw, hangar.map((n) => taken[n]), 3, { width: 640, height: 360 }, 0.92));
-  for (const name of ["flight-start", "flight-liftoff", "flight-climb", "flight-cruise", "flight-mach1", "flight-mach13", "flight-approach", "flight-tower", "flight-tower-roll", "flight-failure", "flight-wing-failure", "flight-hard-landing", "wing-above", "wing-behind", "wing-below", "wisps-crossing"]) commit(name, await sheet(sw, [taken[name]], 1, SIZE, 0.88));
+  for (const name of ["flight-start", "flight-liftoff", "flight-climb", "flight-cruise", "flight-mach1", "flight-mach13", "flight-approach", "flight-tower", "flight-tower-roll", "flight-failure", "flight-wing-failure", "flight-hard-landing", "wing-above", "wing-behind", "wing-below", "wisps-cruise"]) commit(name, await sheet(sw, [taken[name]], 1, SIZE, 0.88));
   commit("strip-flyby", await sheet(sw, pass.pngs, 5, { width: 640, height: 360 }, 0.92));
   commit("strip-crash", await sheet(sw, crash, 4, { width: 800, height: 450 }, 0.9));
   // Not committed: the two strips of brief 008 and the depth buffers side by side, kept to look at.
