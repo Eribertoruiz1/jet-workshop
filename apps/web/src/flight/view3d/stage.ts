@@ -45,12 +45,11 @@ import { createBillows, type Billows } from "./world/billows.ts";
 import { createBuildings, updateSite, type Buildings, type SiteUniforms } from "./world/buildings.ts";
 import { SHADOW_MASK_SIZE, createGround, type Ground, type GroundShadow } from "./world/ground.ts";
 import { runwayBoxes } from "./world/layout.ts";
-import { cloudShadow } from "./world/cloudField.ts";
-import { createCloudTextures, createClouds, type CloudTextures, type Clouds } from "./world/clouds.ts";
 import { createMachCone, type ConeFrame, type MachCone } from "./world/machCone.ts";
 import { MAX_SITE_BOXES } from "./world/site.ts";
 import { createSky, type Sky } from "./world/sky.ts";
-import { createTrails, type Puff, type TrailPoint, type Trails } from "./world/trails.ts";
+import { createTrails, dustBillows, type Puff, type TrailPoint, type Trails } from "./world/trails.ts";
+import { createWisps, type Wisps } from "./world/wisps.ts";
 
 const DEG = Math.PI / 180;
 
@@ -112,7 +111,7 @@ export interface StageOptions {
   readonly probes?: boolean;
   /** Switches the ground's procedural detail off (risk test: the same view at two places must be the same picture). */
   readonly plain?: boolean;
-  /** Leaves the clouds out (to compare). */
+  /** Leaves the wisps of the cruising height out (to compare). */
   readonly clear?: boolean;
 }
 
@@ -152,16 +151,14 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
     uBoxCount: { value: 0 },
     uSite: { value: new Vector4() },
   };
-  const cloudy = options.plain !== true && options.clear !== true;
-  const cloudTextures: CloudTextures | null = cloudy ? createCloudTextures() : null;
-  const clouds: Clouds | null = cloudTextures ? createClouds(sun, cloudTextures) : null;
-  const ground: Ground = createGround(runways, SCENE_COLOURS, sun, { plain: options.plain === true, site, ...(cloudTextures ? { clouds: cloudTextures.field } : {}) });
+  const wisps: Wisps | null = options.plain !== true && options.clear !== true ? createWisps(sun) : null;
+  const ground: Ground = createGround(runways, SCENE_COLOURS, sun, { plain: options.plain === true, site });
   scene.add(ground.object);
   const buildings: Buildings | null = options.plain ? null : createBuildings(runways, SCENE_COLOURS, sun, site);
   if (buildings) scene.add(buildings.object);
 
   const trails: Trails = createTrails();
-  scene.add(trails.dust, trails.contrail);
+  scene.add(trails.contrail);
   const skyE = skyIrradiance(0, sun);
   const desertColour = new Color(SCENE_COLOURS.desert);
   const desert: V3 = [desertColour.r, desertColour.g, desertColour.b];
@@ -170,11 +167,11 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
   scene.add(billows.object);
   const cone: MachCone = createMachCone();
   scene.add(cone.object);
-  // What can be seen through is drawn after the clouds, so that it is in front of those behind it.
-  for (const o of [trails.dust, trails.contrail, billows.object, cone.object]) o.layers.set(OVER_LAYER);
-  if (clouds) {
-    clouds.overlay.layers.set(OVER_LAYER);
-    scene.add(clouds.overlay);
+  // What can be seen through is drawn after the wisps, so that it is in front of those behind it.
+  for (const o of [trails.contrail, billows.object, cone.object]) o.layers.set(OVER_LAYER);
+  if (wisps) {
+    wisps.overlay.layers.set(OVER_LAYER);
+    scene.add(wisps.overlay);
   }
   const bufferSize = new Vector2();
 
@@ -265,7 +262,7 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
   const projected = new Vector3();
   let lastOrigin: V3 = [0, 0, 0];
   let aspect = 16 / 9;
-  const between: Between | null = clouds ? { run: (r, depth, reversed) => clouds.march(r, camera, depth, reversed) } : null;
+  const between: Between | null = wisps ? { run: (r, depth, reversed) => wisps.march(r, camera, depth, reversed) } : null;
 
   return {
     info: gfx.info,
@@ -273,7 +270,7 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
       gfx.resize(width, height, pixelRatio);
       aspect = width / Math.max(1, height);
       renderer.getDrawingBufferSize(bufferSize);
-      clouds?.resize(bufferSize.x, bufferSize.y);
+      wisps?.resize(bufferSize.x, bufferSize.y);
     },
     setAircraft(ac) {
       // The shape depends on the wing and on its size only: a change of engine or fuel builds nothing.
@@ -326,8 +323,7 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
         const e = sunlight(frame.aircraft.position[1], SUN_ELEVATION);
         const peak = Math.max(e[0], e[1], e[2]);
         light.color.setRGB(e[0] / peak, e[1] / peak, e[2] / peak);
-        // Under a cloud there is less of it.
-        light.intensity = peak * (1 - (cloudy ? cloudShadow(frame.aircraft.position, sun) : 0));
+        light.intensity = peak;
         light.target.position.copy(centre);
         light.position.copy(centre).addScaledVector(sunVector, radius + 10);
         const sc = light.shadow.camera;
@@ -375,11 +371,10 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
         buildings.update(origin, eye);
       }
       ground.update(origin, eye, shadow, frame.failure?.scar ?? null);
-      billows.update(frame.failure?.billows ?? [], origin, eye);
+      billows.update(frame.failure ? frame.failure.billows : dustBillows(frame.effects?.dust ?? [], frame.effects?.time_s ?? 0), origin, eye);
       cone.update(frame.cone ?? null, origin, eye, (light.intensity + skyE[1]) / Math.PI);
-      clouds?.update(origin, eye);
-      renderer.getDrawingBufferSize(bufferSize);
-      trails.update(frame.effects?.dust ?? [], frame.effects?.contrail ?? [], frame.effects?.time_s ?? 0, origin, eye, bufferSize.y, frame.camera.fovDeg, SUN_ELEVATION, skyE, desert);
+      wisps?.update(origin, eye);
+      trails.update(frame.effects?.contrail ?? [], frame.effects?.time_s ?? 0, origin, eye, SUN_ELEVATION, skyE);
       scene.environment = sky.update(frame.camera.position, frame.aircraft.position[1]);
 
       camera.fov = frame.camera.fovDeg;
@@ -412,8 +407,7 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
       disposeAircraftMaterials(materials);
       paint.dispose();
       ground.dispose();
-      clouds?.dispose();
-      cloudTextures?.dispose();
+      wisps?.dispose();
       buildings?.dispose();
       trails.dispose();
       sky.dispose();

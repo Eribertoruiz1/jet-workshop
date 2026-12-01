@@ -45,7 +45,7 @@ import {
   type Camera,
 } from "three";
 
-/** Layer of what is drawn after the solid scene and the clouds: what can be seen through, and the clouds' own overlay. */
+/** Layer of what is drawn after the solid scene and the wisps: what can be seen through, and the wisps' own overlay. */
 export const OVER_LAYER = 2;
 
 /** What is done between the solid scene and what is drawn over it. */
@@ -191,7 +191,7 @@ export function createGfx(canvas: HTMLCanvasElement, options: GfxOptions = {}): 
     depthBuffer: true,
     stencilBuffer: false,
     depthTexture: new DepthTexture(4, 4, depth === "reversed" ? FloatType : UnsignedIntType),
-    // The depth is read by the clouds, which are laid over the solid scene.
+    // The depth is read by the wisps, which are laid over the solid scene.
     resolveDepthBuffer: true,
   });
 

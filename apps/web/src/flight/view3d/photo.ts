@@ -106,12 +106,9 @@ export const SHOTS: Record<string, Shot> = {
   "wing-below": { design: CROSSING.design, script: CROSSING, time_s: 150, camera: fixed([-0.35, -1.0, -1.6], [-0.15, 0.12, 0], 40) },
   "flight-dust": { design: CROSSING.design, script: CROSSING, time_s: 17, camera: threeQuarter },
 
-  // The clouds: from the runway, from the side, from above, and while the aircraft goes through their layers.
-  "clouds-below": { design: GATE1.design, place: (s, p) => ({ ...s, phase: "air", x: num(p, "x", 8000), h: num(p, "h", 900), vx: 200 }), camera: fixed([-3, 0.4, 0.8], [6, 1.6, 0], 60) },
-  "clouds-level": { design: GATE1.design, place: (s, p) => ({ ...s, phase: "air", x: num(p, "x", 20000), h: num(p, "h", 3300), vx: 250 }), camera: fixed([-3, 0.5, 0.4], [6, 0.2, 0], 55) },
-  "clouds-above": { design: GATE1.design, place: (s, p) => ({ ...s, phase: "air", x: num(p, "x", 25000), h: num(p, "h", 7000), vx: 250 }), camera: fixed([-3, 0.7, 0.4], [6, -1.5, 0], 55) },
-  "clouds-wisps": { design: GATE1.design, place: (s, p) => ({ ...s, phase: "air", x: num(p, "x", 40000), h: num(p, "h", 10000), vx: 250 }), camera: fixed([-2.5, 0.5, 0], [6, 0.2, 0], 55) },
-  "clouds-crossing": { design: GATE1.design, script: GATE1, time_s: 88, camera: "chase" },
+  // The wisps of the cruising height, from among them.
+  "wisps-crossing": { design: CRUISE.design, script: CRUISE, time_s: 265, camera: "chase" },
+  "wisps-among": { design: GATE1.design, place: (s, p) => ({ ...s, phase: "air", x: num(p, "x", 40000), h: num(p, "h", 10000), vx: 250 }), camera: fixed([-2.5, 0.5, 0], [6, 0.2, 0], 55) },
   // The apron and its buildings, from above and from where a person stands.
   "apron-above": { design: CROSSING.design, place: (s) => ({ ...s, x: 410 }), camera: (): CameraPose => ({ position: [180, 120, 60], target: [470, 0, -230], fovDeg: 50 }) },
   "apron-eye": { design: CROSSING.design, place: (s) => ({ ...s, x: 410 }), camera: (): CameraPose => ({ position: [330, 1.8, -215], target: [600, 8, -240], fovDeg: 50 }) },

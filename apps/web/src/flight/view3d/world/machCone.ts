@@ -57,12 +57,14 @@ void main() {
   vec3 v = normalize(vPos - uEye);
   float through = abs(dot(n, v));
   // Looked along, the sheet is thick; looked through, thin.
-  float edge = pow(1.0 - through, 3.2);
+  float edge = pow(1.0 - through, 2.4);
   float t = vAlong.x;
   // It weakens away from the nose and thins out, a little unevenly.
   vec2 round = vec2(cos(6.2831853 * vAlong.y), sin(6.2831853 * vAlong.y));
   float uneven = 0.6 * noise(round * 2.4 + t * 1.5 + 3.0) + 0.4 * noise(round * 5.5 - t * 2.0 + 15.0);
-  float torn = 0.55 * noise(round * 4.0 + t * 2.0 + 31.0) + 0.45 * noise(round * 11.0 + t * 5.0 + 47.0);
+  float torn = 0.6 * noise(round * 3.2 + vec2(t * 3.5, 31.0 - t * 2.0)) + 0.4 * noise(round * 6.0 + vec2(47.0 + t * 8.0, t * 6.0));
+  // Air is not the same everywhere: the sheet is denser here and thinner there.
+  float patchy = mix(0.45, 1.25, smoothstep(0.2, 0.8, 0.6 * noise(round * 2.2 + vec2(t * 5.0, 9.0)) + 0.4 * noise(round * 5.0 + vec2(60.0 - t * 11.0, t * 9.0))));
   float from = 0.3 + 0.3 * uneven;
   float far = (1.0 - smoothstep(from, from + 0.2 + 0.36 * torn, t)) * (1.0 - smoothstep(0.88, 1.0, t));
   // Seen from behind the cone has an edge all round; seen from the side its far end just thins out.
@@ -71,9 +73,9 @@ void main() {
   // Looked at from behind it is a veil that can be seen through, denser towards its edge.
   float face = through * through * through;
   float veil = 0.035 + 0.1 * face * pow(smoothstep(0.3, 0.95, t), 2.5);
-  float alpha = (veil * mix(far, rim, face) + 0.6 * edge * far) * strong * smoothstep(0.0, 0.015, t);
+  float alpha = (veil * mix(far, rim, face) + 0.44 * edge * far) * strong * patchy * smoothstep(0.0, 0.14, t);
   // A shadow on the side it comes from, as a bent ray leaves one: the sheet darkens a little as it brightens.
-  float light = 0.35 + 1.1 * edge + 0.5 * face;
+  float light = 0.4 + 0.75 * edge + 0.5 * face;
   gl_FragColor = vec4(vec3(0.94, 0.98, 1.0) * uBright * alpha * light, alpha * 0.55);
 }
 `;

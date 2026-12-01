@@ -19,7 +19,7 @@
  */
 
 import type { Aircraft, FlightState } from "@jet-workshop/physics/flight";
-import { PIECE_IDS, reachBelow, tailRest, wreckPieces, type Piece, type PieceId } from "./aircraft/wreck.ts";
+import { CUTS, PIECE_IDS, reachBelow, tailRest, wreckPieces, type Piece, type PieceId } from "./aircraft/wreck.ts";
 import { aircraftLayout, type AircraftLayout } from "./aircraft/parts.ts";
 import type { CameraPose } from "./camera.ts";
 import { poseOf, type Pose3, type Quat, type V3 } from "./pose.ts";
@@ -239,7 +239,7 @@ export function failureOf(s: FlightState, ac: Aircraft): Failure | null {
 export const FAILURE_CAMERA = {
   /** Direction from what failed to the camera, degrees from the route's direction towards its right: ahead and to the left, the side the sun lights */
   azimuthDeg: -62,
-  elevationDeg: { "ground-crash": 11, "hard-landing": 9, "wing-break": 13 },
+  elevationDeg: { "ground-crash": 11, "hard-landing": 9, "wing-break": 24 },
   /** Distance, in radii of what has to be seen */
   distance: { "ground-crash": 1.9, "hard-landing": 2.1, "wing-break": 2.3 },
   fovDeg: 40,
@@ -339,11 +339,11 @@ function crashBillows(f: Failure, t: number): Billow[] {
     const age = t - born;
     if (age < 0) continue;
     const at = source(born);
-    const rise = first ? 1.5 + 1.1 * fixed(i + 91) : 0.95 + 0.35 * fixed(i + 91);
+    const rise = first ? 0.8 + 0.9 * fixed(i + 91) : 0.95 + 0.35 * fixed(i + 91);
     out.push({
       kind: "smoke",
-      position: [at[0] + (fixed(i + 17) - 0.5) * L * (first ? 0.95 : 0.42) * (0.5 + 0.35 * age), 0.16 * L + rise * L * (1 - Math.exp(-age * 0.62)) + 0.06 * L * age, at[2] + (fixed(i + 57) - 0.5) * L * (first ? 0.8 : 0.42) * (0.5 + 0.35 * age)],
-      radius_m: L * ((first ? 0.22 : 0.13) + 0.34 * (1 - Math.exp(-age * 0.95)) + 0.055 * age) * (0.8 + 0.4 * fixed(i + 37)) * (0.62 + 0.38 * thick),
+      position: [at[0] + (fixed(i + 17) - 0.5) * L * (first ? 1.5 : 0.42) * (0.5 + 0.35 * age), 0.16 * L + rise * L * (1 - Math.exp(-age * 0.62)) + 0.06 * L * age, at[2] + (fixed(i + 57) - 0.5) * L * (first ? 0.8 : 0.42) * (0.5 + 0.35 * age)],
+      radius_m: L * ((first ? 0.15 : 0.13) + 0.3 * (1 - Math.exp(-age * 0.95)) + 0.055 * age) * (0.8 + 0.4 * fixed(i + 37)) * (0.62 + 0.38 * thick),
       opacity: thick * 0.92 * smooth(0, 0.16, age) * (1 - smooth(0.45 * smokeLife, smokeLife, age)),
       age: age / smokeLife,
       seed: fixed(i + 23),
@@ -388,18 +388,18 @@ function bellyBillows(f: Failure, t: number): Billow[] {
   const out: Billow[] = [];
   const L = f.layout.length_m;
   const life = 4.2;
-  const n = 26;
+  const n = 44;
   for (let i = 0; i < n; i++) {
     const u = (i + fixed(i + 11)) / n;
-    const born = 1.3 * u;
+    const born = 1.5 * u;
     const age = t - born;
     if (age < 0 || age > life) continue;
     const along = f.sense * f.reach_m * slide(born / BELLY_TIME_S);
     out.push({
       kind: "grit",
-      position: [f.state.x + along - f.sense * L * (0.05 + 0.5 * fixed(i + 31)), 0.05 * L + 0.11 * L * Math.sqrt(age) * (0.5 + fixed(i + 401)), (fixed(i + 211) - 0.5) * L * (0.5 + 0.35 * age) + BELLY.aside_L * L * slide(born / BELLY_TIME_S) ** 2],
-      radius_m: L * (0.1 + 0.3 * (1 - Math.exp(-age * 1.1)) + 0.05 * age) * (0.75 + 0.5 * fixed(i + 71)),
-      opacity: 0.5 * smooth(0, 0.14, age) * (1 - smooth(0.25 * life, life, age)),
+      position: [f.state.x + along - f.sense * L * (0.05 + 0.5 * fixed(i + 31)), 0.04 * L + 0.07 * L * Math.sqrt(age) * (0.5 + fixed(i + 401)), (fixed(i + 211) - 0.5) * L * (0.5 + 0.35 * age) + BELLY.aside_L * L * slide(born / BELLY_TIME_S) ** 2],
+      radius_m: L * (0.07 + 0.2 * (1 - Math.exp(-age * 1.1)) + 0.05 * age) * (0.7 + 0.6 * fixed(i + 71)),
+      opacity: 0.34 * smooth(0, 0.14, age) * (1 - smooth(0.2 * life, life, age)),
       age: age / life,
       seed: fixed(i + 3),
     });
@@ -469,14 +469,44 @@ export function failureFrame(f: Failure, t: number): FailureFrame {
     const lift = up * 0.42 * L * (1 - Math.exp(-u * 1.5)) - 0.05 * L * u * u * 0.5;
     const out = side * 0.22 * L * gone;
     // Folded up about the body's axis first, then tumbling slowly.
-    const fold = -side * up * (62 * DEG * (1 - Math.exp(-u * 1.7)));
-    const q = attitude(side * 24 * DEG * gone, up * (46 * DEG * gone + 9 * DEG * u), fold);
+    // The two do not turn alike.
+    const own = id === "wingRight" ? WING_TURNS.right : WING_TURNS.left;
+    const fold = -side * up * (own.fold * DEG * (1 - Math.exp(-u * 1.7)));
+    const q = attitude(side * own.yaw * DEG * gone, up * (own.pitch * DEG * gone + own.spin * DEG * u), fold);
     const piece = onAircraft(f, id, pose, [back, lift, out], q);
     // Low over the ground, it stops on it.
     const lowest = piece.position[1] < f.layout.radius_m ? reachBelow(f.pieces.get(id)!, piece.quaternion) - BURIED_D * D : 0;
     pieces.push(piece.position[1] < lowest ? { ...piece, position: [piece.position[0], lowest, piece.position[2]] } : piece);
   }
-  return { kind: f.kind, pieces, scraps: [], hull: { position: pose.position, quaternion: pose.quaternion, wing: false }, billows: [], scar: null, centre: f.centre, radius_m: f.radius_m };
+  return { kind: f.kind, pieces, scraps: wingScraps(f, pose, up, time), hull: { position: pose.position, quaternion: pose.quaternion, wing: false }, billows: [], scar: null, centre: f.centre, radius_m: f.radius_m };
+}
+
+/** How each half of a wing turns as it goes, degrees, and degrees a second. Drawing. */
+const WING_TURNS = { right: { fold: 68, yaw: 22, pitch: 40, spin: 14 }, left: { fold: 40, yaw: 46, pitch: 18, spin: -11 } } as const;
+/** How many scraps of skin a wing leaves where it tears, on both sides together. */
+export const WING_SCRAPS = 16;
+
+/** Scraps of skin from where the wing tore, t seconds after it: behind, spreading, each turning its own way. */
+function wingScraps(f: Failure, pose: Pose3, up: 1 | -1, t: number): Scrap[] {
+  const L = f.layout.length_m;
+  const out: Scrap[] = [];
+  const stubs = f.pieces.get("stubs")!.centre;
+  for (let i = 0; i < WING_SCRAPS; i++) {
+    const side = i % 2 === 0 ? 1 : -1;
+    const u = Math.max(0, t - 0.12 * fixed(i + 901));
+    const gone = 1 - Math.exp(-u * (0.5 + 0.7 * fixed(i + 911)));
+    const back = (0.15 - 0.35 * fixed(i + 921)) * L - (1.3 * gone + 0.1 * u) * L * (0.5 + 0.9 * fixed(i + 931));
+    const lift = (up * 0.3 * (1 - Math.exp(-u * 1.5)) + (fixed(i + 941) - 0.5) * 0.34 * gone) * L - 0.04 * L * u * u;
+    const aside = side * (CUTS.wing_b2 * f.layout.wingTipRight[2] + 0.5 * f.layout.diameter_m + (fixed(i + 951) - 0.3) * 0.5 * L * gone);
+    const r = rotate(pose.quaternion, [stubs[0] + back, stubs[1] + lift, aside]);
+    const size = L * (0.012 + 0.032 * fixed(i + 961) ** 2);
+    out.push({
+      position: [pose.position[0] + r[0], Math.max(0.1 * size, pose.position[1] + r[1]), pose.position[2] + r[2]],
+      quaternion: multiply(pose.quaternion, attitude(6.28 * fixed(i + 971) + 2.4 * u * (fixed(i + 981) - 0.5), 5 * u * (fixed(i + 983) - 0.5) + fixed(i + 987), 6 * u * (fixed(i + 991) - 0.5))),
+      size: [size, 0.06 * size, size * (0.45 + 0.5 * fixed(i + 997))],
+    });
+  }
+  return t > 0 ? out : [];
 }
 
 /** A piece at its place on the aircraft, moved by an offset and turned, both in the aircraft's axes. */

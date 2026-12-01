@@ -214,7 +214,6 @@ export function Flight({
     let raf = 0;
     const frameTimes: number[] = [];
     const frameHeights: number[] = [];
-    const frameAlong: number[] = [];
     const pal = palette();
     const frame = (now: number): void => {
       const s = sim.current;
@@ -279,9 +278,8 @@ export function Flight({
           if (script && elapsed > 0 && frameTimes.length < 200000) {
             frameTimes.push(Math.round(elapsed * 1e5) / 100);
             frameHeights.push(Math.round(s.cur.h));
-            frameAlong.push(Math.round(s.cur.x));
           }
-          publish({ frame: { now, steps: s.steps, stats: stage.stats() }, frameTimes, frameHeights, frameAlong });
+          publish({ frame: { now, steps: s.steps, stats: stage.stats() }, frameTimes, frameHeights });
         }
       } else {
         const ctx = canvasRef.current?.getContext("2d");

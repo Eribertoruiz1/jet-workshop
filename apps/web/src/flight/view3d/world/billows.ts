@@ -37,7 +37,8 @@ void main() {
   vec3 p = place.xyz + (right * position.x * shape.x + up * position.y * shape.y) * place.w;
   vHeight = p.y - uGround;
   vec3 off = p - uFire.xyz;
-  vGlow = uFire.w > 0.0 ? exp(-dot(off, off) / (uFire.w * uFire.w)) : 0.0;
+  // It reaches the smoke just over the flames and no higher: a fire, not a ball of it.
+  vGlow = uFire.w > 0.0 ? exp(-dot(off, off) / (uFire.w * uFire.w)) * (1.0 - smoothstep(0.35, 0.95, (p.y - uGround) / uFire.w)) : 0.0;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }
 `;
@@ -114,7 +115,7 @@ void main() {
   float face = dot(ball, uSunView);
   float lit = clamp(0.36 + 0.46 * face + 2.1 * (n - lee), 0.03, 1.2);
   float open = 0.55 + 0.45 * dot(ball, uUpView);
-  vec3 albedo = kind < 0.1 ? uDust : kind < 0.5 ? vec3(0.4, 0.385, 0.36) : uSmoke * mix(1.0, 2.4, vLook.z);
+  vec3 albedo = kind < 0.1 ? uDust : kind < 0.5 ? vec3(0.26, 0.252, 0.24) : uSmoke * mix(1.0, 2.4, vLook.z);
   vec3 colour = albedo / 3.14159265 * (uSun * lit + uSky * (0.35 + 0.75 * open));
   // The fire lights the smoke and the dust about it, most on the side that faces it: from below.
   colour += vec3(3.4, 0.72, 0.075) * vGlow * (0.35 + 0.65 * clamp(0.6 - 0.7 * dot(ball, uUpView), 0.0, 1.0)) * (0.55 + 1.6 * max(n - 0.35, 0.0));

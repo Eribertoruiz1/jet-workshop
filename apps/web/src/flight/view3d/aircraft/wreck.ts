@@ -210,9 +210,9 @@ export function wreckPieces(ac: Aircraft): Piece[] {
   };
   const bodyShade = (p: V3): number => {
     const s = stationOf(p);
-    return scorch(Math.min(Math.abs(s - CUTS.nose_L * L), Math.abs(s - CUTS.tail_L * L)) + 0.07 * L * ragged(around(p), 31)) * (0.74 + 0.26 * ragged(around(p) + (2 * s) / L, 41));
+    return scorch(Math.min(Math.abs(s - CUTS.nose_L * L), Math.abs(s - CUTS.tail_L * L)) + 0.07 * L * ragged(around(p), 31)) * (0.6 + 0.4 * ragged(around(p) + (2 * s) / L, 41));
   };
-  const wingShade = (p: V3): number => scorch(Math.abs(Math.abs(p[2]) - D / 2 - CUTS.wing_b2 * b2) * 1.1 + 0.06 * L * ragged(chordAt(p), 37)) * (0.8 + 0.2 * ragged(chordAt(p) + (3 * Math.abs(p[2])) / b2, 43));
+  const wingShade = (p: V3): number => scorch(Math.abs(Math.abs(p[2]) - D / 2 - CUTS.wing_b2 * b2) * 1.1 + 0.06 * L * ragged(chordAt(p), 37)) * (0.56 + 0.44 * ragged(chordAt(p) + (3 * Math.abs(p[2])) / b2, 43));
   const clean = (): number => 0.85;
   const whole = (): number => 1;
   /** Dark where the skin of the wing tore: a hand's breadth of bent, cracked sheet. */

@@ -81,7 +81,7 @@ function hexToRgb(hex: string): [number, number, number] {
 }
 
 /** Bare metal in panels: a grid of cells, each with its own slight tint and roughness. `xs` and `ys` are fractions, sorted, from 0 to 1. */
-function panels(l: Layer, xs: readonly number[], ys: readonly number[], base: string, rand: () => number, rough: readonly [number, number] = PANEL_ROUGHNESS, haze: readonly [number, number] = [0.26, 0.42]): void {
+function panels(l: Layer, xs: readonly number[], ys: readonly number[], base: string, rand: () => number, rough: readonly [number, number] = PANEL_ROUGHNESS, haze: readonly [number, number] = [0.1, 0.26]): void {
   const [r, g, b] = hexToRgb(base);
   for (let i = 0; i + 1 < xs.length; i++) {
     for (let j = 0; j + 1 < ys.length; j++) {
@@ -360,15 +360,15 @@ const WING_FRAMES = Array.from({ length: 33 }, (_, i) => i / 32);
  * edge is polished bright; the flap and the aileron are of thinner, duller sheet. Drawing, set by eye.
  */
 const WING_SHEETS: readonly { readonly chord: readonly [number, number]; readonly span: readonly [number, number]; readonly darker: number; readonly roughness: number | null; readonly haze: number }[] = [
-  { chord: [0, 0.07], span: [0, 1], darker: -0.05, roughness: 0.16, haze: 0.2 },
-  { chord: [0.07, 0.25], span: [0, 0.6], darker: 0, roughness: 0.18, haze: 0.48 },
-  { chord: [0.07, 0.25], span: [0.6, 1], darker: 0, roughness: 0.2, haze: 0.54 },
-  { chord: [0.25, 0.45], span: [0, 0.4], darker: -0.02, roughness: 0.2, haze: 0.56 },
-  { chord: [0.25, 0.45], span: [0.4, 1], darker: -0.01, roughness: 0.16, haze: 0.44 },
-  { chord: [0.45, 0.7], span: [0, 0.8], darker: 0, roughness: 0.19, haze: 0.52 },
-  { chord: [0.45, 0.7], span: [0.8, 1], darker: -0.01, roughness: 0.18, haze: 0.46 },
-  { chord: [0.7, 1], span: [0, 0.56], darker: 0.02, roughness: 0.23, haze: 0.5 },
-  { chord: [0.7, 1], span: [0.56, 1], darker: 0.01, roughness: 0.2, haze: 0.56 },
+  { chord: [0, 0.07], span: [0, 1], darker: -0.05, roughness: 0.16, haze: 0.14 },
+  { chord: [0.07, 0.25], span: [0, 0.6], darker: 0, roughness: 0.2, haze: 0.36 },
+  { chord: [0.07, 0.25], span: [0.6, 1], darker: 0, roughness: 0.22, haze: 0.42 },
+  { chord: [0.25, 0.45], span: [0, 0.4], darker: -0.02, roughness: 0.22, haze: 0.44 },
+  { chord: [0.25, 0.45], span: [0.4, 1], darker: -0.01, roughness: 0.18, haze: 0.34 },
+  { chord: [0.45, 0.7], span: [0, 0.8], darker: 0, roughness: 0.21, haze: 0.4 },
+  { chord: [0.45, 0.7], span: [0.8, 1], darker: -0.01, roughness: 0.2, haze: 0.34 },
+  { chord: [0.7, 1], span: [0, 0.56], darker: 0.02, roughness: 0.25, haze: 0.38 },
+  { chord: [0.7, 1], span: [0.56, 1], darker: 0.01, roughness: 0.22, haze: 0.44 },
 ];
 
 function paintWing(c: PaintColours): Layer {

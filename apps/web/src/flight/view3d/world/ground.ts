@@ -32,7 +32,6 @@ import { wrap, type V3 } from "../pose.ts";
 import { ATMOSPHERE_GLSL, skyIrradiance } from "./atmosphere.ts";
 import { nestedRings, strip } from "./grids.ts";
 import { SITE_GLSL, type SiteUniforms } from "./buildings.ts";
-import { BASE_CODE, CLOUD_FIELD_M, CUMULUS, DEPTH_CODE_M, SHADOW, fieldPlace } from "./cloudField.ts";
 import { APRON, HOLD_Z, MARKINGS, PADS, PAVED_END_M, STANDS, TAXIWAYS, TAXI_LINE_Z, VALLEY_HALF_WIDTH_M, type RunwayBox } from "./layout.ts";
 import { HANGARS, MAX_SITE_BOXES, POLES } from "./site.ts";
 import { TERRAIN_HALF_WIDTH_M, TERRAIN_PERIOD_M, bakeTerrain } from "./terrain.ts";
@@ -159,9 +158,6 @@ uniform vec3 uShadowRight;
 uniform vec3 uShadowUp;
 uniform float uShadowRadius;
 uniform float uShadowOn;
-uniform sampler2D uCloudField;
-uniform vec2 uCloudOrigin;  // the origin in the clouds' field, m
-uniform float uCloudOn;
 uniform vec4 uScar;         // the mark a failure leaves: from and to, along the route minus origin and to the right (world)
 uniform float uScarWide;    // its half width, m; zero without one
 uniform vec3 uBurnt;        // burnt ground: along the route minus origin, to the right, radius
@@ -282,19 +278,6 @@ float aircraftShadow(vec3 p) {
   float penumbra = behind * 0.0093;
   float texel = 2.0 * uShadowRadius / ${g(SHADOW_MASK_SIZE)};
   return 0.9 * textureLod(uShadowMask, uv, log2(max(penumbra / texel, 1.6))).r;
-}
-
-// How much of the sun the cumulus take from a point: the column of cloud the light came through (the same rule as cloudShadow in
-// cloudField.ts), with a ragged edge.
-float cloudShade(vec2 at, float height, vec2 mid) {
-  if (uCloudOn < 0.5 || height > ${g(CUMULUS.baseMin_m)}) return 0.0;
-  vec2 lean = uSunDir.xz / uSunDir.y;
-  vec4 w = textureLod(uCloudField, (at + lean * (${g((CUMULUS.baseMin_m + CUMULUS.baseMax_m) / 2)} - height)) / ${g(CLOUD_FIELD_M)}, 0.0);
-  float level = ${g(BASE_CODE.from_m)} + ${g(BASE_CODE.span_m)} * w.b + ${g(SHADOW.into)} * ${g(DEPTH_CODE_M)} * w.g;
-  float column = textureLod(uCloudField, (at + lean * (level - height)) / ${g(CLOUD_FIELD_M)}, 0.0).r;
-  if (column < 0.06) return 0.0;
-  float ragged = (pnoise(mid / 256.0 + 3.0, 16.0) - 0.5) * 0.4 + (pnoise(mid / 64.0 + 9.0, 64.0) - 0.5) * 0.2;
-  return ${g(SHADOW.most)} * smoothstep(${g(SHADOW.from)}, ${g(SHADOW.to)}, column + ragged * smoothstep(0.1, 0.35, column));
 }
 
 // Shadow of the buildings of the nearest site on the ground (x), and how much of the sky they hide there (y). Each box throws the shadow
@@ -621,7 +604,6 @@ void main() {
     }
   }
   shadow = max(shadow, site.x);
-  shadow = max(shadow, cloudShade(vPos.xz + uCloudOrigin, height, mid));
   vec3 sunHere = ATM_SUN_E * atmSun(height);
   vec3 sun = sunHere * max(dot(normal, uSunDir), 0.0) * relief.g * (1.0 - shadow);
   vec3 bounce = ATM_GROUND * (ATM_SUN_E * atmSun(0.0) * uSunDir.y + uSkyE) * 0.5 * (1.0 - normal.y);
@@ -668,8 +650,6 @@ export interface GroundOptions {
   readonly plain?: boolean;
   /** The buildings whose shadow falls on the ground (buildings.ts) */
   readonly site?: SiteUniforms;
-  /** The field of the clouds, for their shadows (clouds.ts) */
-  readonly clouds?: Texture;
 }
 
 export interface Ground {
@@ -745,9 +725,6 @@ export function createGround(runways: readonly RunwayBox[], colours: GroundColou
     uBoxHalf: options.site?.uBoxHalf ?? { value: Array.from({ length: MAX_SITE_BOXES }, () => new Vector3(1, 1, 1)) },
     uBoxCount: options.site?.uBoxCount ?? { value: 0 },
     uSite: options.site?.uSite ?? { value: new Vector4() },
-    uCloudField: { value: options.clouds ?? null },
-    uCloudOrigin: { value: new Vector2() },
-    uCloudOn: { value: options.clouds ? 1 : 0 },
     uScar: { value: new Vector4() },
     uScarWide: { value: 0 },
     uBurnt: { value: new Vector3() },
@@ -814,7 +791,6 @@ export function createGround(runways: readonly RunwayBox[], colours: GroundColou
       shared.uCamera.value.set(camera[0], camera[1], camera[2]);
       shared.uOriginY.value = origin[1];
       shared.uOriginZ.value = origin[2];
-      shared.uCloudOrigin.value.set(...fieldPlace(origin[0], origin[2]));
       shared.uFine.value.set(wrap(origin[0], FINE_PERIOD_M), wrap(origin[2], FINE_PERIOD_M));
       shared.uMid.value.set(wrap(origin[0], MID_PERIOD_M), wrap(origin[2], MID_PERIOD_M));
       shared.uMacro.value.set(wrap(origin[0], MACRO_PERIOD_M), wrap(origin[2], MACRO_PERIOD_M));

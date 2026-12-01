@@ -1,14 +1,12 @@
 /**
- * The clouds, drawn (brief 009, piece 1): a ray is marched through the layer
- * of cumulus and through the layer of wisps, at half the picture's size, and
- * the result is laid over the scene by its depth. Where the clouds are is
- * `cloudField.ts`; nothing here moves them.
+ * The wisps of the cruising height, drawn (brief 009, piece 1): a ray is
+ * marched through their layer, at half the picture's size, and the result is
+ * laid over the scene by its depth. Where they are is `wispField.ts`; nothing
+ * here moves them.
  *
- * They are lit by the same sun, the same sky and the same valley floor as
- * everything else, and seen through the same air (atmosphere.ts). Light
- * scattered many times inside a cloud is not followed: it is three passes of
- * the light scattered once, each let through more easily than the one before
- * (the usual approximation), set by eye. Drawing.
+ * They are lit by the same sun and the same sky as everything else, and seen
+ * through the same air (atmosphere.ts). How they scatter the light is set by
+ * eye. Drawing.
  */
 
 import {
@@ -17,7 +15,6 @@ import {
   BufferGeometry,
   CustomBlending,
   Data3DTexture,
-  DataTexture,
   HalfFloatType,
   LinearFilter,
   Mesh,
@@ -38,8 +35,8 @@ import {
   type WebGLRenderer,
 } from "three";
 import type { V3 } from "../pose.ts";
-import { ATMOSPHERE_GLSL, skyIrradiance } from "./atmosphere.ts";
-import { BASE_CODE, CLOUD_FIELD_M, COLUMN_FLOOR, CUMULUS, DEPTH_CODE_M, DOME, NOISE_SIZE, WARP_M, WISPS, cloudField, cloudNoise, seenFrom } from "./cloudField.ts";
+import { ATMOSPHERE_GLSL } from "./atmosphere.ts";
+import { BUNDLE, NOISE_SIZE, SIGMA_WISP, WISPS, WISP_FIELD_M, seenFrom, wispNoise, wispShare } from "./wispField.ts";
 
 const g = (x: number): string => (Number.isInteger(x) ? `${x}.0` : `${x}`);
 
@@ -72,75 +69,20 @@ varying vec3 vDir;
 uniform vec2 uSize;       // of this half-size picture, px
 uniform vec3 uEye;        // the eye: along the route and across it in the field, height above the ground
 uniform vec3 uSunDir;
-uniform vec3 uSkyE;
-uniform sampler2D uField;
+uniform float uShare;     // how much of them is seen from this height
 uniform highp sampler3D uNoise;
 ${ATMOSPHERE_GLSL}
 ${DEPTH_GLSL}
 
-const float FIELD = ${g(CLOUD_FIELD_M)};
-const float FAR = 85000.0;
-const float CUMULUS_LOW = ${g(CUMULUS.baseMin_m)};
-const float CUMULUS_HIGH = ${g(CUMULUS.baseMax_m + CUMULUS.tallest_m)};
 const float WISP_LOW = ${g(WISPS.from_m)};
 const float WISP_HIGH = ${g(WISPS.to_m)};
-// Extinction inside a cumulus and inside a wisp, 1/m. Set by eye.
-const float SIGMA = 0.045;
-const float SIGMA_WISP = 0.0021;
+const float SIGMA_WISP = ${g(SIGMA_WISP)};
 
 float pattern(vec2 p) {
   return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 float hg(float c, float k) {
   return 0.0795775 * (1.0 - k * k) / pow(1.0 + k * k - 2.0 * k * c, 1.5);
-}
-
-// The field at a point, its outlines moved aside by noise so they do not show what they are made of. Alpha: how far a base is moved, -1 to 1.
-vec4 fieldAt(vec3 p) {
-  vec3 n = textureLod(uNoise, p / vec3(1536.0, 3072.0, 1536.0) * vec3(1.5, 1.0, 1.5) + 0.13, 0.0).rgb;
-  vec2 aside = clamp((vec2(n.b, n.g) - 0.5) * 2.6, -1.0, 1.0) * ${g(Math.floor(WARP_M / Math.SQRT2))};
-  vec4 w = textureLod(uField, (p.xz + aside) / FIELD, 0.0);
-  w.a = clamp((n.r - 0.6) * 2.5, -1.0, 1.0);
-  return w;
-}
-
-// How much cumulus there is at a point, 0 to 1: the dome of the field, worn away by noise. Never more than the dome of that place.
-// \`far\` is how far it is seen from: what is too fine to be seen from there is left out. \`hollow\` is 0 on the heaps and 1 in the creases.
-float cumulus(vec3 p, float far, out float hollow) {
-  hollow = 0.5;
-  vec4 w = fieldAt(p);
-  if (w.r <= ${g(COLUMN_FLOOR)}) return 0.0;
-  float base = ${g(BASE_CODE.from_m)} + ${g(BASE_CODE.span_m)} * w.b + 24.0 * w.a;
-  // The base is flat and ragged: shreds hang from it, and it has hollows.
-  if (far < 14000.0) base += 16.0 * clamp(3.0 * (textureLod(uNoise, vec3(p.x, 0.25 * p.y, p.z) / 420.0 + 0.71, 0.0).g - 0.5), -1.0, 1.0);
-  float h = (p.y - base) / max(${g(DEPTH_CODE_M)} * w.g, 1.0);
-  if (h <= 0.0 || h >= 1.0) return 0.0;
-  float s = w.r - pow(h, ${g(DOME)});
-  if (s <= 0.0) return 0.0;
-  // How full it may be here: full in the middle, less towards its sides and its top; its base is flat, and starts over a few metres.
-  // Towards its outskirts it is thinner and its base curves up: it ends in shreds, not in a wall.
-  float within = smoothstep(0.02, 0.5, w.r);
-  float lift = 0.15 * (1.0 - within);
-  float full = clamp(1.25 * s + 0.06, 0.0, 1.0) * smoothstep(lift, lift + 0.12, h) * mix(0.5, 1.0, within);
-  // What the noise leaves of it: heaps upon heaps.
-  float n = textureLod(uNoise, p / 1024.0, 0.0).r;
-  n = mix(n, textureLod(uNoise, p / 2048.0 + 0.5, 0.0).r, 0.45);
-  float d = (n - (1.0 - full)) / max(full, 0.06);
-  if (d <= 0.0) return 0.0;
-  hollow = 1.0 - n;
-  float wear = 0.5;
-  if (far < 30000.0) {
-    vec4 f = textureLod(uNoise, p / 256.0 + 0.37, 0.0);
-    // Wisps at the base, curls above.
-    float curl = mix(f.g, 1.0 - f.g, smoothstep(0.0, 0.2, h));
-    d = (d - 0.34 * (1.0 - d) * curl) / 0.8;
-    float close = 1.0 - smoothstep(2500.0, 12000.0, far);
-    d -= (0.08 + 0.2 * close) * textureLod(uNoise, p / 80.0 + 0.11, 0.0).a * (1.0 - clamp(d, 0.0, 1.0));
-    wear = mix(0.5, 0.26, close);
-    hollow = 0.55 * hollow + 0.45 * curl;
-  }
-  // Its edge thins out; it is not a skin.
-  return smoothstep(0.0, wear, d);
 }
 
 vec4 hash4(vec2 c) {
@@ -154,17 +96,17 @@ vec4 hash4(vec2 c) {
 // threads are left out: smaller than the steps of the march, they would be nothing but grain.
 float wisp(vec3 p, float t, float step_) {
   vec2 cell = floor(p.xz / vec2(${g(WISPS.cellX_m)}, ${g(WISPS.cellZ_m)}));
-  vec4 r = hash4(mod(cell, vec2(${g(CLOUD_FIELD_M / WISPS.cellX_m)}, ${g(CLOUD_FIELD_M / WISPS.cellZ_m)})) + 7.0);
-  if (r.w > 0.58) return 0.0;
+  vec4 r = hash4(mod(cell, vec2(${g(WISP_FIELD_M / WISPS.cellX_m)}, ${g(WISP_FIELD_M / WISPS.cellZ_m)})) + 7.0);
+  if (r.w > ${g(WISPS.share)}) return 0.0;
   vec2 at = p.xz - (cell + 0.5) * vec2(${g(WISPS.cellX_m)}, ${g(WISPS.cellZ_m)});
-  float wide = 150.0 + 220.0 * r.x;
+  float wide = ${g(BUNDLE.wide[0])} + ${g(BUNDLE.wide[1])} * r.x;
   // Tall: what falls from them hangs below, and leans.
-  float deep = 130.0 + 170.0 * r.y;
+  float deep = ${g(BUNDLE.deep[0])} + ${g(BUNDLE.deep[1])} * r.y;
   vec3 slow = textureLod(uNoise, p / vec3(8192.0, 16384.0, 8192.0) + 0.3, 0.0).rgb - 0.5;
-  float middle = mix(${g(WISPS.from_m + 350)}, ${g(WISPS.to_m - 350)}, r.z) + 420.0 * slow.y;
-  float dx = (at.x - (r.y - 0.5) * 420.0 + 620.0 * slow.x + 0.07 * at.y * (r.x - 0.5) + 0.5 * (p.y - middle)) / wide;
+  float middle = mix(${g(WISPS.from_m + 350)}, ${g(WISPS.to_m - 350)}, r.z) + ${g(BUNDLE.lift)} * slow.y;
+  float dx = (at.x - (r.y - 0.5) * ${g(BUNDLE.aside)} + ${g(BUNDLE.sway)} * slow.x + ${g(BUNDLE.slant)} * at.y * (r.x - 0.5) + ${g(BUNDLE.lean)} * (p.y - middle)) / wide;
   float dy = (p.y - middle) / deep;
-  float body = exp(-dx * dx - dy * dy) * (1.0 - smoothstep(400.0, 4000.0, abs(at.y)));
+  float body = exp(-dx * dx - dy * dy) * (1.0 - smoothstep(${g(BUNDLE.ends[0])}, ${g(BUNDLE.ends[1])}, abs(at.y)));
   if (body < 0.015) return 0.0;
   vec3 q = p + slow * vec3(500.0, 300.0, 300.0);
   // Drawn out across the route: long fibres, and finer ones the nearer they are.
@@ -195,73 +137,6 @@ struct March {
   float far;       // distance of it all, weighted by what it hides
   float hidden;
 };
-
-void marchCumulus(vec3 eye, vec3 v, vec2 span, float dither, float c, inout March m) {
-  if (span.y <= span.x) return;
-  float t = span.x;
-  float step_ = 0.0;
-  float phase0 = mix(hg(c, 0.78), hg(c, -0.22), 0.38);
-  float phase1 = mix(hg(c, 0.4), hg(c, -0.11), 0.38);
-  float phase2 = mix(hg(c, 0.2), hg(c, -0.05), 0.38);
-  int left = 0; // short steps still to take
-  t += dither * max(60.0, 0.004 * t);
-  for (int i = 0; i < 160; i++) {
-    if (t >= span.y || m.through < 0.015) break;
-    vec3 p = eye + v * t;
-    float coarse = max(170.0, 0.011 * t);
-    float small = max(28.0, 0.003 * t);
-    // Over empty ground the steps are long; into a column, back up one long step and go on in short ones.
-    vec4 w = fieldAt(p);
-    if (w.r <= ${g(COLUMN_FLOOR)}) {
-      if (left > 0) {
-        left--;
-        t += small;
-      } else {
-        t += coarse;
-      }
-      continue;
-    }
-    if (left == 0) {
-      left = 8;
-      t = max(span.x, t - coarse * (0.75 + 0.25 * dither));
-      continue;
-    }
-    left = 8;
-    float hollow;
-    float d = cumulus(p, t, hollow);
-    if (d > 0.002) {
-      float s = d * SIGMA;
-      // How much cloud stands between here and the sun.
-      float tau = 0.0;
-      float reach = 0.0;
-      for (int k = 0; k < 6; k++) {
-        float len = 30.0 * pow(1.75, float(k));
-        float unused;
-        tau += cumulus(p + uSunDir * (reach + 0.5 * len), k < 2 && t < 12000.0 ? max(t, 6000.0) : 1e5, unused) * len;
-        reach += len;
-      }
-      tau *= SIGMA;
-      float base = ${g(BASE_CODE.from_m)} + ${g(BASE_CODE.span_m)} * w.b;
-      float h = clamp((p.y - base) / max(${g(DEPTH_CODE_M)} * w.g, 1.0), 0.0, 1.0);
-      vec3 sun = ATM_SUN_E * atmSun(p.y);
-      vec3 lit = sun * (phase0 * exp(-tau) + 0.8 * phase1 * exp(-0.38 * tau) + 0.95 * phase2 * exp(-0.13 * tau) + 0.05 * exp(-0.04 * tau));
-      vec3 above = uSkyE / 3.14159265 * (0.3 + 0.5 * h) * mix(vec3(1.0), vec3(1.06, 1.0, 0.92), 0.6);
-      vec3 below = ATM_GROUND / 3.14159265 * (ATM_SUN_E * atmSun(0.0) * uSunDir.y + uSkyE) * 0.2 * (1.0 - h);
-      // Light comes in from above and from the sides: the flat base is grey.
-      float under = mix(0.42, 1.0, smoothstep(0.0, 0.42, h));
-      // In the creases between the heaps there is less light of every kind.
-      float crease = mix(1.12, 0.5, smoothstep(0.2, 0.75, hollow));
-      vec3 source = lit * mix(1.0, crease, 0.75) * under + (above * mix(0.7, 1.0, under) + below) * crease;
-      float pass = exp(-s * small);
-      float share = m.through * (1.0 - pass);
-      m.light += source * share;
-      m.far += t * share;
-      m.hidden += share;
-      m.through *= pass;
-    }
-    t += small;
-  }
-}
 
 void marchWisps(vec3 eye, vec3 v, vec2 span, float dither, float c, inout March m) {
   span.y = min(span.y, 24000.0);
@@ -296,21 +171,12 @@ void main() {
   vec3 v = vDir / axis;
   // The scene ends the ray. Vdir is one metre along the camera's axis.
   float scene = axisDistance(uv) * axis;
-  float end = min(scene, FAR);
   float c = dot(v, uSunDir);
   float dither = pattern(gl_FragCoord.xy);
-  vec2 low = layer(uEye.y, v.y, CUMULUS_LOW, CUMULUS_HIGH);
   vec2 high = layer(uEye.y, v.y, WISP_LOW, WISP_HIGH);
-  low.y = min(low.y, end);
-  high.y = min(high.y, end);
+  high.y = min(high.y, scene);
   March m = March(vec3(0.0), 1.0, 0.0, 0.0);
-  if (low.x <= high.x) {
-    marchCumulus(uEye, v, low, dither, c, m);
-    marchWisps(uEye, v, high, dither, c, m);
-  } else {
-    marchWisps(uEye, v, high, dither, c, m);
-    marchCumulus(uEye, v, low, dither, c, m);
-  }
+  marchWisps(uEye, v, high, dither, c, m);
   if (m.hidden < 0.001) {
     gl_FragColor = vec4(0.0);
     return;
@@ -320,16 +186,14 @@ void main() {
   vec3 through;
   vec3 air = atmScatter(max(uEye.y, 1.0), v, at, 8, through);
   float alpha = 1.0 - m.through;
-  // Far clouds sink into the haze over the horizon.
-  float fade = 1.0 - smoothstep(30000.0, 70000.0, at);
-  gl_FragColor = vec4(min(m.light * through + air * m.hidden, vec3(6.0e3)), alpha) * fade;
+  gl_FragColor = vec4(min(m.light * through + air * m.hidden, vec3(6.0e3)), alpha) * uShare;
 }
 `;
 
 const COMPOSITE_FRAGMENT = /* glsl */ `
 precision highp float;
 varying vec3 vDir;
-uniform sampler2D tClouds;
+uniform sampler2D tWisps;
 uniform vec2 uSize;     // of the half-size picture, px
 uniform vec2 uFullSize;
 ${DEPTH_GLSL}
@@ -352,7 +216,7 @@ void main() {
       float there = axisDistance(p);
       float ratio = abs(there - here) / max(min(there, here), 0.5);
       w *= 1.0 / (0.02 + ratio * ratio * 40.0);
-      sum += textureLod(tClouds, p, 0.0) * w;
+      sum += textureLod(tWisps, p, 0.0) * w;
       total += w;
     }
   }
@@ -360,39 +224,20 @@ void main() {
 }
 `;
 
-export interface CloudTextures {
-  /** The field, for the ground's shadows */
-  readonly field: DataTexture;
-  dispose(): void;
-}
-
-export function createCloudTextures(): CloudTextures {
-  const f = cloudField();
-  const field = new DataTexture(f.data, f.size, f.size, RGBAFormat, UnsignedByteType);
-  field.wrapS = RepeatWrapping;
-  field.wrapT = RepeatWrapping;
-  field.minFilter = LinearFilter;
-  field.magFilter = LinearFilter;
-  field.colorSpace = NoColorSpace;
-  field.generateMipmaps = false;
-  field.needsUpdate = true;
-  return { field, dispose: () => field.dispose() };
-}
-
-export interface Clouds {
-  /** Laid over the scene once the clouds are marched: a screen-filling triangle, on the layer of what is drawn after the solid scene */
+export interface Wisps {
+  /** Laid over the scene once the wisps are marched: a screen-filling triangle, on the layer of what is drawn after the solid scene */
   readonly overlay: Mesh;
   /** The size of the whole picture, px. */
   resize(width: number, height: number): void;
-  /** Marches the clouds for a frame, with the depth of the solid scene. */
+  /** Marches the wisps for a frame, with the depth of the solid scene; nothing where none is seen from that height. */
   march(renderer: WebGLRenderer, camera: PerspectiveCamera, depth: DepthTexture, reversed: boolean): void;
-  /** Places the clouds: the origin of the frame the GPU draws in, and the eye in that frame. */
+  /** Places the wisps: the origin of the frame the GPU draws in, and the eye in that frame. */
   update(origin: V3, eye: V3): void;
   dispose(): void;
 }
 
-export function createClouds(sunDir: V3, textures: CloudTextures): Clouds {
-  const noise = new Data3DTexture(cloudNoise(), NOISE_SIZE, NOISE_SIZE, NOISE_SIZE);
+export function createWisps(sunDir: V3): Wisps {
+  const noise = new Data3DTexture(wispNoise(), NOISE_SIZE, NOISE_SIZE, NOISE_SIZE);
   noise.format = RGBAFormat;
   noise.type = UnsignedByteType;
   noise.wrapS = RepeatWrapping;
@@ -404,15 +249,13 @@ export function createClouds(sunDir: V3, textures: CloudTextures): Clouds {
   noise.unpackAlignment = 1;
   noise.needsUpdate = true;
   const target = new WebGLRenderTarget(4, 4, { type: HalfFloatType, format: RGBAFormat, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: false, stencilBuffer: false, generateMipmaps: false });
-  const skyE = skyIrradiance(0, sunDir);
   const lens = { value: new Vector3(0.5, 1.2e6, 1) };
   const depthUniform = { value: null as DepthTexture | null };
   const uniforms = {
     uSize: { value: new Vector2(4, 4) },
     uEye: { value: new Vector3() },
     uSunDir: { value: new Vector3(...sunDir) },
-    uSkyE: { value: new Vector3(...skyE) },
-    uField: { value: textures.field },
+    uShare: { value: 0 },
     uNoise: { value: noise },
     tDepth: depthUniform,
     uLens: lens,
@@ -425,7 +268,7 @@ export function createClouds(sunDir: V3, textures: CloudTextures): Clouds {
   pass.layers.enableAll();
   const scene = new Scene();
   scene.add(pass);
-  const overlayUniforms = { tClouds: { value: target.texture }, uSize: uniforms.uSize, uFullSize: { value: new Vector2(8, 8) }, tDepth: depthUniform, uLens: lens };
+  const overlayUniforms = { tWisps: { value: target.texture }, uSize: uniforms.uSize, uFullSize: { value: new Vector2(8, 8) }, tDepth: depthUniform, uLens: lens };
   const overlayMaterial = new ShaderMaterial({ vertexShader: VERTEX, fragmentShader: COMPOSITE_FRAGMENT, uniforms: overlayUniforms, transparent: true, depthTest: false, depthWrite: false, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor });
   const overlay = new Mesh(triangle, overlayMaterial);
   overlay.frustumCulled = false;
@@ -440,6 +283,7 @@ export function createClouds(sunDir: V3, textures: CloudTextures): Clouds {
       overlayUniforms.uFullSize.value.set(width, height);
     },
     march(renderer, camera, depth, reversed) {
+      if (!overlay.visible) return;
       depthUniform.value = depth;
       lens.value.set(camera.near, camera.far, reversed ? 1 : 0);
       renderer.setRenderTarget(target);
@@ -448,6 +292,8 @@ export function createClouds(sunDir: V3, textures: CloudTextures): Clouds {
     },
     update(origin, eye) {
       uniforms.uEye.value.set(...seenFrom(origin, eye));
+      uniforms.uShare.value = wispShare(uniforms.uEye.value.y);
+      overlay.visible = uniforms.uShare.value > 0;
     },
     dispose() {
       noise.dispose();
