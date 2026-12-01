@@ -31,13 +31,21 @@ import { Box3, BufferAttribute, BufferGeometry, ClampToEdgeWrapping, Color, Data
 import { wrap, type V3 } from "../pose.ts";
 import { ATMOSPHERE_GLSL, skyIrradiance } from "./atmosphere.ts";
 import { nestedRings, strip } from "./grids.ts";
-import { APRON, MARKINGS, PAVED_END_M, TAXIWAYS, VALLEY_HALF_WIDTH_M, type RunwayBox } from "./layout.ts";
+import { SITE_GLSL, type SiteUniforms } from "./buildings.ts";
+import { APRON, HOLD_Z, MARKINGS, PADS, PAVED_END_M, STANDS, TAXIWAYS, TAXI_LINE_Z, VALLEY_HALF_WIDTH_M, type RunwayBox } from "./layout.ts";
+import { HANGARS, MAX_SITE_BOXES, POLES } from "./site.ts";
 import { TERRAIN_HALF_WIDTH_M, TERRAIN_PERIOD_M, bakeTerrain } from "./terrain.ts";
+
+const g = (x: number): string => (Number.isInteger(x) ? `${x}.0` : `${x}`);
 
 /** Runways the shader can paint. */
 export const MAX_RUNWAYS = 4;
-/** Paved rectangles the shader can paint: the apron and its taxiways. */
-export const MAX_PAVED = 4;
+/** Paved rectangles the shader can paint: the apron, its taxiways and the pads of the hangars. The apron is the first. */
+export const MAX_PAVED = 8;
+/** The middle of the apron, m: its markings are measured from it. */
+const APRON_MID = [(APRON.x[0] + APRON.x[1]) / 2, (APRON.z[0] + APRON.z[1]) / 2] as const;
+const ax = (x: number): string => g(x - APRON_MID[0]);
+const az = (z: number): string => g(z - APRON_MID[1]);
 /** Periods of the ground's patterns, m. */
 export const FINE_PERIOD_M = 64;
 export const MID_PERIOD_M = 4096;
@@ -60,8 +68,6 @@ export const SIERRA_LEVELS = [
 ] as const;
 /** Each grid is cut into this many pieces along the route, so the ones out of view are not drawn. */
 const SIERRA_PIECES = 4;
-
-const g = (x: number): string => (Number.isInteger(x) ? `${x}.0` : `${x}`);
 
 const COMMON = /* glsl */ `
 const float RELIEF_PERIOD = ${g(TERRAIN_PERIOD_M)};
@@ -158,6 +164,7 @@ uniform vec3 uBurnt;        // burnt ground: along the route minus origin, to th
 
 ${ATMOSPHERE_GLSL}
 ${COMMON}
+${SITE_GLSL}
 
 const float PI = 3.14159265;
 const float PAD = ${g(PAVED_END_M)};
@@ -273,6 +280,90 @@ float aircraftShadow(vec3 p) {
   return 0.9 * textureLod(uShadowMask, uv, log2(max(penumbra / texel, 1.6))).r;
 }
 
+// Shadow of the buildings of the nearest site on the ground (x), and how much of the sky they hide there (y). Each box throws the shadow
+// of its outline seen from the sun; the edge widens with the distance to what throws it, and is never thinner than a pixel.
+vec2 siteShade(vec3 p, float px) {
+  if (uSite.w <= 0.0 || distance(p.xz, uSite.xz) > uSite.w) return vec2(0.0);
+  vec3 r = normalize(cross(vec3(0.0, 1.0, 0.0), uSunDir));
+  vec3 u = cross(uSunDir, r);
+  float shade = 0.0;
+  float hidden = 0.0;
+  for (int i = 0; i < ${MAX_SITE_BOXES}; i++) {
+    if (i >= uBoxCount) break;
+    vec3 rel = p - uBoxCentre[i];
+    vec3 h = uBoxHalf[i];
+    vec2 q = vec2(dot(rel, r), dot(rel, u));
+    vec2 a0 = h.x * vec2(r.x, u.x);
+    vec2 a1 = h.y * vec2(r.y, u.y);
+    vec2 a2 = h.z * vec2(r.z, u.z);
+    float d = -1e9;
+    vec2 n = normalize(vec2(-a0.y, a0.x));
+    d = max(d, abs(dot(n, q)) - abs(dot(n, a1)) - abs(dot(n, a2)));
+    n = normalize(vec2(-a1.y, a1.x));
+    d = max(d, abs(dot(n, q)) - abs(dot(n, a0)) - abs(dot(n, a2)));
+    n = normalize(vec2(-a2.y, a2.x));
+    d = max(d, abs(dot(n, q)) - abs(dot(n, a0)) - abs(dot(n, a1)));
+    float soft = max(0.00465 * max(-dot(rel, uSunDir), 0.0), 0.6 * px) + 0.01;
+    shade = max(shade, 1.0 - smoothstep(-soft, soft, d));
+    if (uBoxCentre[i].y - h.y + uOriginY < 0.5) {
+      vec2 e = abs(rel.xz) - h.xz;
+      hidden = max(hidden, 0.5 * exp(-length(max(e, 0.0)) / 1.8));
+    }
+  }
+  return vec2(shade, hidden);
+}
+
+// What is painted on the apron and its taxiways: x, yellow; y, white; z, how much darker tyres and oil have left it. \`a\` is metres from
+// the apron's middle: along the route, and to its right.
+vec3 apronPaint(vec2 a, vec2 fine, vec2 mid, float px) {
+  float w = max(px, 0.01);
+  float yellow = 0.0;
+  float white = 0.0;
+  // The taxi line: along the apron, and round into both taxiways up to the runway's edge.
+  vec2 hw = vec2(${g((TAXIWAYS[1]!.x[0] + TAXIWAYS[1]!.x[1] - TAXIWAYS[0]!.x[0] - TAXIWAYS[0]!.x[1]) / 4)}, 120.0);
+  vec2 q = abs(a - vec2(0.0, ${az(TAXI_LINE_Z)} + 120.0)) - hw + 26.0;
+  float line = abs(length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 26.0);
+  float track = line;
+  yellow = max(yellow, 1.0 - smoothstep(0.1, 0.1 + w, line));
+  // Where an aircraft waits: two full bars on its side, two broken ones on the runway's.
+  float hold = a.y - (${az(HOLD_Z)});
+  float bars = 0.0;
+  for (int k = 0; k < 2; k++) bars = max(bars, 1.0 - smoothstep(0.15, 0.15 + w, abs(hold + 0.6 * float(k) + 0.3)));
+  float broken = step(0.5, fract(a.x / 1.8));
+  for (int k = 0; k < 2; k++) bars = max(bars, broken * (1.0 - smoothstep(0.15, 0.15 + w, abs(hold - 0.6 * float(k) - 0.3))));
+  yellow = max(yellow, bars * (1.0 - step(11.0, abs(abs(a.x) - hw.x))));
+  // The stands: a line led in from the taxi line, its stop bar, and a broken box.
+  float dark = 0.0;
+  float stands[${STANDS.x.length}];
+  ${STANDS.x.map((x, i) => `stands[${i}] = ${ax(x)};`).join(" ")}
+  for (int k = 0; k < ${STANDS.x.length}; k++) {
+    vec2 s = a - vec2(stands[k], ${az(STANDS.z)});
+    float top = ${g(TAXI_LINE_Z - STANDS.z)};
+    float lead = s.y > -8.0 && s.y < top - 20.0 ? abs(s.x) : 1e3;
+    vec2 c = s - vec2(20.0, top - 20.0);
+    float bend = c.x < 0.0 && c.y > 0.0 ? abs(length(c) - 20.0) : 1e3;
+    float in_ = min(lead, bend);
+    track = min(track, in_);
+    yellow = max(yellow, 1.0 - smoothstep(0.1, 0.1 + w, in_));
+    yellow = max(yellow, (1.0 - smoothstep(0.15, 0.15 + w, abs(s.y + 8.0))) * (1.0 - smoothstep(2.2, 2.2 + w, abs(s.x))));
+    vec2 e = abs(s - vec2(0.0, 0.0)) - 15.0;
+    float box = abs(max(e.x, e.y));
+    float dash = step(0.4, fract((abs(e.x) < abs(e.y) ? s.x : s.y) / 2.4 + 0.2));
+    white = max(white, dash * (1.0 - smoothstep(0.08, 0.08 + w, box)));
+    // Oil where engines stand, and what drips from them.
+    float spot = exp(-dot(s - vec2(-1.0, -1.5), s - vec2(-1.0, -1.5)) / 14.0);
+    dark = max(dark, 0.6 * spot * smoothstep(0.35, 0.75, pnoise(fine * 1.5 + 17.0 + float(k) * 9.0, 96.0)) + 0.22 * spot);
+  }
+  // Lines led to the doors of the hangars.
+  ${HANGARS.map((h) => (h.facing === 0 ? `{ float s = a.y > ${az(h.front[1])} && a.y < ${az(STANDS.z - 14)} ? abs(a.x - (${ax(h.front[0])})) : 1e3; track = min(track, s); yellow = max(yellow, 1.0 - smoothstep(0.1, 0.1 + w, s)); }` : `{ float s = a.x < ${ax(h.front[0])} && a.x > ${ax(STANDS.x[STANDS.x.length - 1]! + 40)} ? abs(a.y - (${az(h.front[1])})) : 1e3; track = min(track, s); yellow = max(yellow, 1.0 - smoothstep(0.1, 0.1 + w, s)); }`)).join("\n  ")}
+  // Tyres follow the lines, a wheel's width to each side of them.
+  float ruts = 1.0 - smoothstep(0.12, 0.42 + w, abs(track - 1.25));
+  ruts = max(ruts, 0.7 * (1.0 - smoothstep(0.1, 0.35 + w, track)));
+  dark = max(dark, ruts * 0.34 * (0.35 + 0.65 * pnoise(mid / 6.0 + 2.0, 682.0)) * (1.0 - smoothstep(0.6, 3.0, px)));
+  float worn = 0.62 + 0.38 * smoothstep(0.25, 0.6, pnoise(fine * 2.0 + 3.0, 128.0));
+  return vec3(vec2(yellow, white) * worn, dark);
+}
+
 void main() {
   vec2 fine = vPos.xz + uFine;
   vec2 mid = vPos.xz + uMid;
@@ -339,26 +430,52 @@ void main() {
   float strip = 0.0;
   vec3 surface = vec3(0.0);
   if (floor_) {
-    // The apron and its taxiways: the same asphalt, older and paler, laid in slabs.
+    // The apron, its taxiways and the pads: the same asphalt, older and paler, laid in slabs. Its edge is broken and the sand comes over it.
+    vec2 apronPlace = vec2(vPos.x - uPaved[0].x, worldZ - uPaved[0].y);
+    float sandOver = 0.0;
     for (int i = 0; i < ${MAX_PAVED}; i++) {
       vec4 b = uPaved[i];
       vec2 q = vec2(vPos.x - b.x, worldZ - b.y);
       float used = step(0.5, b.z);
-      float inside = band(q.x, -b.z, b.z) * band(q.y, -b.w, b.w) * used;
       vec2 e2 = abs(q) - b.zw - 30.0;
       strip = max(strip, used * (1.0 - smoothstep(-20.0, 20.0, max(e2.x, e2.y) + 12.0 * (pnoise(fine / 16.0, 4.0) - 0.5))));
-      if (inside > 0.0) {
-        float joint = 1.0 - 0.055 * max(stripes(q.x / 7.5, 0.012), stripes(q.y / 7.5, 0.012));
-        // No two slabs alike, and the stains of years of engines and tyres.
-        float each = 0.975 + 0.05 * hash(floor(q / 7.5) + 3.0);
-        float stain = 1.0 - 0.07 * smoothstep(0.66, 0.9, pnoise(fine / 2.0 + 40.0, 32.0)) - 0.05 * smoothstep(0.55, 0.85, pnoise(mid / 8.0 + 3.0, 512.0));
-        float tone = each * stain * (0.9 + 0.2 * pnoise(mid / 32.0 + 11.0, 128.0));
-        float grit = 0.92 + 0.16 * pnoise(fine * 8.0 + 5.0, 512.0) * (1.0 - smoothstep(0.05, 0.3, px));
-        vec3 slabs = uAsphalt * 1.45 * joint * mix(1.0, tone * grit, uDetail);
-        surface = mix(surface, slabs, inside);
-        onRunway = max(onRunway, inside);
+      vec2 in2 = b.zw - abs(q);
+      // A taxiway runs on at both ends, into the apron and to the runway: only its sides are edges.
+      float depth = i == 1 || i == 2 ? (in2.y > 0.0 ? in2.x : -1e3) : min(in2.x, in2.y);
+      if (used > 0.5 && depth > -4.0) {
+        // Pieces of the edge are gone: blocks a metre or two across, and crumbs.
+        float crumble = 2.2 * smoothstep(0.5, 0.78, pnoise(fine / 2.0 + 21.0, 32.0)) + 1.0 * (pnoise(fine * 1.5 + 5.0, 96.0) - 0.5) + 3.0 * (pnoise(mid / 16.0 + 31.0, 256.0) - 0.62);
+        float broke = depth - (i == 0 ? 1.0 : 0.35) * crumble * uDetail;
+        float inside = used * smoothstep(-0.06 - 0.6 * px, 0.06 + 0.6 * px, broke);
+        if (inside > 0.0 && (inside > onRunway || i == 1 || i == 2)) {
+          float joint = 1.0 - 0.07 * max(stripes(q.x / 7.5, 0.012), stripes(q.y / 7.5, 0.012));
+          // No two slabs alike, a few laid again, and the stains of years of engines and tyres.
+          float id = hash(floor(q / 7.5) + 3.0);
+          float each = 0.965 + 0.06 * id - 0.16 * step(0.965, id) + 0.1 * step(id, 0.02);
+          float stain = 1.0 - 0.09 * smoothstep(0.62, 0.9, pnoise(fine / 2.0 + 40.0, 32.0)) - 0.09 * smoothstep(0.5, 0.85, pnoise(mid / 8.0 + 3.0, 512.0)) - 0.1 * smoothstep(0.55, 0.8, pnoise(mid / 40.0 + 1.0, 102.0));
+          float tone = each * stain * (0.9 + 0.2 * pnoise(mid / 32.0 + 11.0, 128.0));
+          // Some joints are sealed with tar, unevenly.
+          float sealed = smoothstep(0.52, 0.7, pnoise(mid / 11.0 + 50.0, 372.0)) * (1.0 - smoothstep(0.3, 1.2, px));
+          float ragged = 0.015 + 0.05 * pnoise(fine * 2.0 + 13.0, 128.0);
+          vec2 toJoint = abs(fract(q / 7.5 + 0.5) - 0.5) * 7.5 + 0.06 * (pnoise(fine + 9.0, 64.0) - 0.5);
+          tone *= 1.0 - 0.3 * sealed * (1.0 - smoothstep(ragged, ragged + 0.03 + 0.6 * px, min(toJoint.x, toJoint.y))) * min(1.0, 0.12 / max(px, 0.12));
+          float grit = 0.92 + 0.16 * pnoise(fine * 8.0 + 5.0, 512.0) * (1.0 - smoothstep(0.05, 0.3, px));
+          vec3 slabs = uAsphalt * 1.45 * joint * mix(1.0, tone * grit, uDetail);
+          if (i < ${1 + TAXIWAYS.length + PADS.length}) {
+            vec3 paint = apronPaint(apronPlace, fine, mid, px);
+            slabs *= 1.0 - paint.z * uDetail;
+            slabs = mix(slabs, uChevron * 1.1, paint.x * 0.9);
+            slabs = mix(slabs, uMarking * 0.9, paint.y * 0.75);
+          }
+          surface = mix(surface, slabs, inside);
+          // Sand drifted over the edge, in tongues.
+          float drift = (1.0 - smoothstep(0.0, i == 0 ? 11.0 : 3.5, broke + (i == 0 ? 10.0 : 2.5) * (pnoise(mid / 10.0 + 7.0, 409.0) - 0.45))) * (0.55 + 0.45 * pnoise(fine + 2.0, 64.0));
+          sandOver = mix(sandOver, drift, inside);
+          onRunway = max(onRunway, inside);
+        }
       }
     }
+    surface = mix(surface, uDesert * 0.97, 0.8 * sandOver * uDetail);
     for (int i = 0; i < ${MAX_RUNWAYS}; i++) {
       vec4 r = uRunway[i];
       float along = vPos.x - r.x;
@@ -459,6 +576,20 @@ void main() {
 
   // Light: the sun, less what the aircraft, the ranges and the scrub block; the sky; and the light the valley floor throws back.
   float shadow = max(floor_ ? aircraftShadow(vPos) : 0.0, 0.45 * shadeOnGround);
+  vec2 site = floor_ ? siteShade(vPos, px) : vec2(0.0);
+  // The poles throw theirs too: a thin line each, the next pole's starting where they are ${POLES.every_m} m apart.
+  if (floor_ && abs(worldZ - ${g(POLES.right_m + 8)}) < 10.0 && px < 1.5) {
+    vec2 thrown = -uSunDir.xz / uSunDir.y * ${g(POLES.height)};
+    for (int i = 0; i < ${MAX_RUNWAYS}; i++) {
+      float along = vPos.x - uRunway[i].x - ${g(POLES.from_m)};
+      if (uRunway[i].w < 0.5 || along < 0.0 || along > ${g(POLES.to_m - POLES.from_m + 20)}) continue;
+      vec2 p = vec2(along - ${g(POLES.every_m)} * floor(along / ${g(POLES.every_m)}), worldZ - ${g(POLES.right_m)});
+      float d = segment(p, vec2(0.0), thrown);
+      float wide = 0.13 + 0.004 * length(p);
+      shadow = max(shadow, 0.95 * (1.0 - smoothstep(wide - 0.5 * px, wide + 0.5 * px, d)) * min(1.0, 0.26 / max(px, 0.26)));
+    }
+  }
+  shadow = max(shadow, site.x);
   vec3 sunHere = ATM_SUN_E * atmSun(height);
   vec3 sun = sunHere * max(dot(normal, uSunDir), 0.0) * relief.g * (1.0 - shadow);
   vec3 bounce = ATM_GROUND * (ATM_SUN_E * atmSun(0.0) * uSunDir.y + uSkyE) * 0.5 * (1.0 - normal.y);
@@ -466,7 +597,7 @@ void main() {
   // scattered many times and thrown back by everything around, which this scene does not compute; without this the shadows
   // come out navy blue. Drawing.
   vec3 skyFill = mix(uSkyE, vec3(dot(uSkyE, vec3(0.3333))), 0.55);
-  vec3 colour = albedo / PI * (sun + skyFill * 0.5 * (1.0 + normal.y) + bounce);
+  vec3 colour = albedo / PI * (sun + (skyFill * 0.5 * (1.0 + normal.y) + bounce) * (1.0 - site.y));
 
   // The air between the eye and the ground.
   vec3 through;
@@ -503,6 +634,8 @@ export interface GroundScar {
 export interface GroundOptions {
   /** Switches the procedural detail and the ranges off (risk test: the same view at two places must be the same picture). */
   readonly plain?: boolean;
+  /** The buildings whose shadow falls on the ground (buildings.ts) */
+  readonly site?: SiteUniforms;
 }
 
 export interface Ground {
@@ -520,7 +653,7 @@ export function createGround(runways: readonly RunwayBox[], colours: GroundColou
     const n = runways[i]?.designation ?? 0;
     return new Vector2(Math.floor(n / 10), n % 10);
   });
-  const paved = [APRON, ...TAXIWAYS];
+  const paved = [APRON, ...TAXIWAYS, ...PADS];
   if (paved.length > MAX_PAVED) throw new RangeError(`the ground paints at most ${MAX_PAVED} paved rectangles`);
   const pavedUniform = Array.from({ length: MAX_PAVED }, () => new Vector4(0, 0, 0, 0));
   const skyE = skyIrradiance(0, sunDir);
@@ -574,6 +707,10 @@ export function createGround(runways: readonly RunwayBox[], colours: GroundColou
     uShadowUp: { value: new Vector3(0, 0, 1) },
     uShadowRadius: { value: 1 },
     uShadowOn: { value: 0 },
+    uBoxCentre: options.site?.uBoxCentre ?? { value: Array.from({ length: MAX_SITE_BOXES }, () => new Vector3()) },
+    uBoxHalf: options.site?.uBoxHalf ?? { value: Array.from({ length: MAX_SITE_BOXES }, () => new Vector3(1, 1, 1)) },
+    uBoxCount: options.site?.uBoxCount ?? { value: 0 },
+    uSite: options.site?.uSite ?? { value: new Vector4() },
     uScar: { value: new Vector4() },
     uScarWide: { value: 0 },
     uBurnt: { value: new Vector3() },

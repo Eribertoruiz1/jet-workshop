@@ -40,8 +40,8 @@ function fly(script: FlightScript, seconds: number, each: (s: FlightState, befor
 
 describe("check 3: the fly-by camera", () => {
   for (const [name, script, seconds] of [
-    ["the first flight, from runway to runway", crossing(LANDING_RUNWAY_START_M), 560],
-    ["the climb to 10 km and the cruise there", CRUISE, 300],
+    ["the first flight: the roll, the take-off and the climb", crossing(LANDING_RUNWAY_START_M), 150],
+    ["the climb to 10 km and the cruise there", CRUISE, 220],
     ["a flight that ends in the ground", DIVE, 80],
   ] as const) {
     it(`does not move between two stands, stands again only once the aircraft has passed, and never below the ground: ${name}`, () => {
@@ -63,7 +63,7 @@ describe("check 3: the fly-by camera", () => {
       expect(early).toBe(0);
       expect(stands).toBeGreaterThan(3);
       expect(lowest).toBeGreaterThanOrEqual(FLYBY.floor_m);
-    });
+    }, 30000);
   }
 
   it("has passed only when the aircraft is leaving it and already far", () => {

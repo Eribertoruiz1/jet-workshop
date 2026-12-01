@@ -16,6 +16,8 @@ import { failureFrame, type Failure } from "./failure.ts";
 import { poseOf, velocityOf, type PlanarState, type Quat, type V3 } from "./pose.ts";
 import type { SceneFrame } from "./stage.ts";
 import { nearestRunway, type RunwayBox } from "./world/layout.ts";
+import { towerEye } from "./world/site.ts";
+import { skylineFrom } from "./world/terrain.ts";
 import { CONTRAIL_LIFE_S, DUST_LIFE_S, MAX_PUFFS, MAX_TRAIL, type Puff, type TrailPoint } from "./world/trails.ts";
 
 const DEG = Math.PI / 180;
@@ -116,11 +118,26 @@ export interface FlightView {
   readonly modelLayer?: boolean;
 }
 
+const skylines = new Map<number, (dx: number, dz: number) => number>();
+/** The skyline from a runway's control tower, worked out the first time it is asked for. */
+export function towerSkyline(runway: RunwayBox): (dx: number, dz: number) => number {
+  let s = skylines.get(runway.start_m);
+  if (!s) {
+    const eye = towerEye(runway);
+    s = skylineFrom(eye[0], eye[1]);
+    skylines.set(runway.start_m, s);
+  }
+  return s;
+}
+
 /** The camera of a flight frame. */
 export function flightCamera(state: PlanarState, view: ViewState, layout: Pick<AircraftLayout, "length_m" | "axisHeight_m">, runways: readonly RunwayBox[], options: FlightView): CameraPose {
   const subject = subjectOf(state, layout);
   if (options.camera === "flyby") return flybyPose(view.flyby, subject);
-  if (options.camera === "tower") return towerPose(nearestRunway(runways, state.x), subject);
+  if (options.camera === "tower") {
+    const runway = nearestRunway(runways, state.x);
+    return towerPose(runway, subject, towerSkyline(runway));
+  }
   return chasePose(view.rig, subject, options.look ?? lookAhead, options.fovDeg, options.shake);
 }
 

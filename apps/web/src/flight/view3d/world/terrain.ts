@@ -206,3 +206,32 @@ export function bakeTerrain(sun: V3, cell_m: number = TERRAIN_CELL_M): TerrainBa
   }
   return { nx, nz, cell_m, data, highest_m: highest };
 }
+
+/** How high the ranges stand above the horizon, seen from a place on the valley floor, rad: one value for each of these bearings. */
+export const SKYLINE_BEARINGS = 120;
+/**
+ * The skyline from a place by the route, as a function of a direction over
+ * the ground. Worked out once for the place, from the same relief that is
+ * drawn. Between two bearings it is the higher of the two.
+ */
+export function skylineFrom(x_m: number, eye_m: number): (dx: number, dz: number) => number {
+  const at: number[] = [];
+  for (let k = 0; k < SKYLINE_BEARINGS; k++) {
+    const a = (2 * Math.PI * k) / SKYLINE_BEARINGS;
+    const [c, s] = [Math.cos(a), Math.sin(a)];
+    let best = 0;
+    // The valley is level until its edge; beyond 130 km a range of this height stands no higher than the haze.
+    const start = Math.abs(s) > 1e-6 ? Math.min(130000, VALLEY_HALF_WIDTH_M / Math.abs(s)) : 130000;
+    for (let i = 0; i <= 44; i++) {
+      const r = start + (130000 - start) * (i / 44) ** 1.6;
+      const h = terrainHeight(x_m + c * r, s * r);
+      if (h > eye_m) best = Math.max(best, Math.atan2(h - eye_m, r));
+    }
+    at.push(best);
+  }
+  return (dx, dz) => {
+    const f = ((Math.atan2(dz, dx) / (2 * Math.PI)) * SKYLINE_BEARINGS + SKYLINE_BEARINGS) % SKYLINE_BEARINGS;
+    const i = Math.floor(f) % SKYLINE_BEARINGS;
+    return Math.max(at[i]!, at[(i + 1) % SKYLINE_BEARINGS]!);
+  };
+}

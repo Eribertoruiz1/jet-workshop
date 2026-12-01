@@ -232,15 +232,16 @@ describe("the cameras", () => {
     }
   });
 
-  it("tower: stands still by the nearest runway and keeps the aircraft the same size in the picture", () => {
+  // Brief 009, piece 4: the tower camera now stands in the cab of the control tower, and its lens no longer keeps the aircraft the same
+  // size if that loses the horizon. Its rule is tested in site3d.test.ts; what does not change is here.
+  it("tower: stands still by the nearest runway and looks towards the aircraft", () => {
     const [first, second] = runwayBoxes(SCENARIO);
-    expect(towerPosition(first!)).toEqual([first!.start_m + TOWER.along * first!.length_m, TOWER.height_m, -TOWER.left_m]);
     const near = towerPose(first!, { ...subject, position: [1200, 5, 0] });
     const far = towerPose(first!, { ...subject, position: [2800, 300, 0] });
+    expect(near.position).toEqual(towerPosition(first!));
     expect(near.position).toEqual(far.position);
-    const size = (p: typeof near): number => layout.length_m / (2 * Math.hypot(p.target[0] - p.position[0], p.target[1] - p.position[1], p.target[2] - p.position[2]) * Math.tan((p.fovDeg * DEG) / 2));
-    expect(size(near)).toBeCloseTo(TOWER.fill, 6);
-    expect(size(far)).toBeCloseTo(TOWER.fill, 6);
+    expect(near.fovDeg).toBeLessThanOrEqual(TOWER.maxFovDeg);
+    expect(far.target[0]).toBeGreaterThan(near.target[0]);
     expect(towerPose(second!, subject).position[0]).toBeGreaterThan(LANDING_RUNWAY_START_M);
   });
 

@@ -8,6 +8,7 @@
 
 import type { V3 } from "./pose.ts";
 import type { RunwayBox } from "./world/layout.ts";
+import { towerEye } from "./world/site.ts";
 
 const DEG = Math.PI / 180;
 
@@ -206,32 +207,54 @@ export function flybyPose(rig: Flyby, subject: Subject): CameraPose {
   return { position: rig.position, target, fovDeg: FLYBY.fovDeg };
 }
 
-/** The tower camera's place and lens. Drawing. */
+/** The tower camera's lens and framing. It stands in the cab of the runway's control tower (site.ts). Drawing. */
 export const TOWER = {
-  /** Along the runway, from its threshold, as a fraction of its length */
-  along: 0.3,
-  /** To the left of the runway's axis, m: the side the sun lights */
-  left_m: 330,
-  /** Low enough for the horizon and the ranges to stay in the picture behind an aircraft on the runway */
-  height_m: 9,
-  /** The aircraft's length is about this share of the picture's height */
+  /** The aircraft's length is about this share of the picture's height, where the rule of the horizon leaves room for it */
   fill: 0.34,
-  minFovDeg: 0.6,
-  maxFovDeg: 38,
+  /** Share of the picture kept below what stands lowest in it, and of sky above what stands highest, under the rule of the horizon */
+  below: 0.15,
+  sky: 0.14,
+  /** Under the first height the horizon always stays in the picture, with sky above it; over the second the lens follows the aircraft alone, m */
+  horizonBelow_m: 300,
+  freeAbove_m: 700,
+  minFovDeg: 1.6,
+  maxFovDeg: 92,
 } as const;
 
 /** Where the tower camera stands for a runway, world metres. */
 export function towerPosition(runway: RunwayBox): V3 {
-  return [runway.start_m + TOWER.along * runway.length_m, TOWER.height_m, -TOWER.left_m];
+  return towerEye(runway);
 }
 
-/** The tower camera: fixed by the runway, following the aircraft with its lens. */
-export function towerPose(runway: RunwayBox, subject: Subject): CameraPose {
+/**
+ * The tower camera: fixed in the cab of the control tower, following the
+ * aircraft with its lens.
+ *
+ * The rule of the horizon (brief 009): with the aircraft below 300 m, the
+ * horizon stays in the picture, and over it the ranges and some sky. The lens
+ * opens as much as that takes, even if the aircraft is then smaller than it
+ * would like. `skyline` is how high the ranges stand above the horizon in a
+ * direction, rad (terrain.ts).
+ */
+export function towerPose(runway: RunwayBox, subject: Subject, skyline: (dx: number, dz: number) => number = () => 0): CameraPose {
   const position = towerPosition(runway);
-  const target: V3 = [subject.position[0], subject.position[1] + subject.axisHeight_m, subject.position[2]];
-  const distance = Math.hypot(target[0] - position[0], target[1] - position[1], target[2] - position[2]);
-  const fov = (2 * Math.atan(subject.length_m / (2 * TOWER.fill * Math.max(distance, 1)))) / DEG;
-  return { position, target, fovDeg: Math.min(TOWER.maxFovDeg, Math.max(TOWER.minFovDeg, fov)) };
+  const d: V3 = [subject.position[0] - position[0], subject.position[1] + subject.axisHeight_m - position[1], subject.position[2] - position[2]];
+  const flat = Math.max(Math.hypot(d[0], d[2]), 1e-3);
+  const distance = Math.max(Math.hypot(flat, d[1]), 1);
+  const elevation = Math.atan2(d[1], flat);
+  const filling = 2 * Math.atan(subject.length_m / (2 * TOWER.fill * distance));
+  // Under the rule: from the lower of the aircraft and the horizon, up to the higher of the aircraft and the ranges.
+  const low = Math.min(elevation, 0);
+  const high = Math.max(elevation, skyline(d[0] / flat, d[2] / flat));
+  const ruled = Math.min(TOWER.maxFovDeg * DEG, Math.max(filling, (high - low) / (1 - TOWER.below - TOWER.sky), TOWER.minFovDeg * DEG));
+  const ruledCentre = low + (0.5 - TOWER.below) * ruled;
+  // Higher up, the aircraft alone.
+  const t = Math.min(1, Math.max(0, (subject.position[1] - TOWER.horizonBelow_m) / (TOWER.freeAbove_m - TOWER.horizonBelow_m)));
+  const free = t * t * (3 - 2 * t);
+  const fov = Math.min(TOWER.maxFovDeg * DEG, Math.max(TOWER.minFovDeg * DEG, ruled + (filling - ruled) * free));
+  const centre = ruledCentre + (elevation - ruledCentre) * free;
+  const target: V3 = [position[0] + d[0], position[1] + flat * Math.tan(centre), position[2] + d[2]];
+  return { position, target, fovDeg: fov / DEG };
 }
 
 /** The hangar's camera and the aircraft's place on the apron. Drawing. */
@@ -240,12 +263,12 @@ export const HANGAR = {
   spot: [410, -190] as const,
   /** Camera distance, in radii of the sphere that holds the aircraft */
   distance: 0.95,
-  /** Direction from the aircraft to the camera, degrees from the route's direction towards the right */
-  azimuthDeg: -108,
+  /** Direction from the aircraft to the camera, degrees from the route's direction towards the right: the camera looks along the apron, to the hangar and the tower at its end */
+  azimuthDeg: 171,
   elevationDeg: 9,
   fovDeg: 30,
   /** The aircraft's heading on the apron when the page opens, degrees turned to the left from the route's direction */
-  startYawDeg: 38,
+  startYawDeg: 119,
   minElevationDeg: 2,
   maxElevationDeg: 40,
 } as const;

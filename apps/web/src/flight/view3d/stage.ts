@@ -27,6 +27,7 @@ import {
   UnsignedByteType,
   Vector2,
   Vector3,
+  Vector4,
   WebGLRenderTarget,
 } from "three";
 import { BIELAT_BODY } from "@jet-workshop/physics";
@@ -41,8 +42,10 @@ import { floatingOrigin, toRender, type Quat, type V3 } from "./pose.ts";
 import { createGfx, type DepthMode, type FrameStats, type Gfx, type GfxInfo, type ToneCurve } from "./renderer.ts";
 import { skyIrradiance, sunlight } from "./world/atmosphere.ts";
 import { createBillows, type Billows } from "./world/billows.ts";
+import { createBuildings, updateSite, type Buildings, type SiteUniforms } from "./world/buildings.ts";
 import { SHADOW_MASK_SIZE, createGround, type Ground, type GroundShadow } from "./world/ground.ts";
 import { runwayBoxes } from "./world/layout.ts";
+import { MAX_SITE_BOXES } from "./world/site.ts";
 import { createSky, type Sky } from "./world/sky.ts";
 import { createTrails, type Puff, type TrailPoint, type Trails } from "./world/trails.ts";
 
@@ -59,6 +62,8 @@ export const SCENE_COLOURS = {
   scrub: "#7D7A5C",
   rock: "#8C7B6B",
   smoke: "#2A2826",
+  concrete: "#9C9A94",
+  sheetMetal: "#A9ADB0",
 } as const;
 
 /** Sun elevation above the horizon, rad (brief 008: "unos 30°"). */
@@ -134,8 +139,16 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
   scene.add(sky.background);
 
   const runways = runwayBoxes(scenario);
-  const ground: Ground = createGround(runways, SCENE_COLOURS, sun, { plain: options.plain === true });
+  const site: SiteUniforms = {
+    uBoxCentre: { value: Array.from({ length: MAX_SITE_BOXES }, () => new Vector3()) },
+    uBoxHalf: { value: Array.from({ length: MAX_SITE_BOXES }, () => new Vector3(1, 1, 1)) },
+    uBoxCount: { value: 0 },
+    uSite: { value: new Vector4() },
+  };
+  const ground: Ground = createGround(runways, SCENE_COLOURS, sun, { plain: options.plain === true, site });
   scene.add(ground.object);
+  const buildings: Buildings | null = options.plain ? null : createBuildings(runways, SCENE_COLOURS, sun, site);
+  if (buildings) scene.add(buildings.object);
 
   const trails: Trails = createTrails();
   scene.add(trails.dust, trails.contrail);
@@ -331,6 +344,10 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
         shadow = { mask: mask.texture, centre: [centre.x, centre.y, centre.z], right: [maskRight.x, maskRight.y, maskRight.z], up: [maskUp.x, maskUp.y, maskUp.z], radius_m: reach };
       }
 
+      if (buildings) {
+        updateSite(site, runways, origin);
+        buildings.update(origin, eye);
+      }
       ground.update(origin, eye, shadow, frame.failure?.scar ?? null);
       billows.update(frame.failure?.billows ?? [], origin, eye);
       renderer.getDrawingBufferSize(bufferSize);
@@ -366,6 +383,7 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
       disposeAircraftMaterials(materials);
       paint.dispose();
       ground.dispose();
+      buildings?.dispose();
       trails.dispose();
       sky.dispose();
       mask.dispose();

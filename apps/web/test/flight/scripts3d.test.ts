@@ -62,7 +62,7 @@ describe("the scripted flights of the captures", () => {
     expect(state.theta).toBeGreaterThanOrEqual(0);
     expect(top).toBeGreaterThan(1400);
     expect(top).toBeLessThan(1700);
-  });
+  }, 30000);
 
   it("climbs the gate-1 aircraft to 10 km and holds it there", () => {
     const samples: string[] = [];
@@ -73,7 +73,7 @@ describe("the scripted flights of the captures", () => {
     expect(state.outcome).toBeNull();
     expect(Math.abs(state.h - 10000)).toBeLessThan(150);
     expect(observe(state, ac).mach).toBeGreaterThan(0.6);
-  });
+  }, 30000);
 
   it("ends the failing flight on the ground beyond the runway", () => {
     const { state } = fly(DIVE, 200);

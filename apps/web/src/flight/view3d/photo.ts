@@ -84,6 +84,8 @@ export const SHOTS: Record<string, Shot> = {
   "flight-approach": { design: CROSSING.design, script: CROSSING, time_s: 535, camera: "chase" },
   "flight-touchdown": { design: CROSSING.design, script: CROSSING, time_s: 543, camera: threeQuarter },
   "flight-tower": { design: CROSSING.design, script: CROSSING, time_s: 31, camera: "tower" },
+  "flight-tower-roll": { design: CROSSING.design, script: CROSSING, time_s: 19, camera: "tower" },
+  "flight-tower-climb": { design: CROSSING.design, script: CROSSING, time_s: 46, camera: "tower" },
   // The gate-1 aircraft: the cruise at 10 km and the pass through Mach 1.
   "flight-cruise": { design: CRUISE.design, script: CRUISE, time_s: 240, camera: fixed([3.5, 0.9, -4.5], [-3, 0, 0], 50) },
   // The fly-by camera in the cruise: the motion strip moves `t` over one pass.
@@ -101,6 +103,10 @@ export const SHOTS: Record<string, Shot> = {
   "wing-below": { design: CROSSING.design, script: CROSSING, time_s: 150, camera: fixed([-0.35, -1.0, -1.6], [-0.15, 0.12, 0], 40) },
   "flight-dust": { design: CROSSING.design, script: CROSSING, time_s: 17, camera: threeQuarter },
 
+  // The apron and its buildings, from above and from where a person stands.
+  "apron-above": { design: CROSSING.design, place: (s) => ({ ...s, x: 410 }), camera: (): CameraPose => ({ position: [180, 120, 60], target: [470, 0, -230], fovDeg: 50 }) },
+  "apron-eye": { design: CROSSING.design, place: (s) => ({ ...s, x: 410 }), camera: (): CameraPose => ({ position: [330, 1.8, -215], target: [600, 8, -240], fovDeg: 50 }) },
+  "tower-close": { design: CROSSING.design, place: (s) => ({ ...s, x: 640 }), camera: (): CameraPose => ({ position: [655, 1.8, -130], target: [702, 9, -168], fovDeg: 42 }) },
   "debug-side": { design: GATE1.design, place: (s, p) => ({ ...s, phase: "air", x: num(p, "x", 30000), h: num(p, "h", 10000), vx: 250 }), camera: fixed([0, 0.5, -3], [0, -0.6, 30], 60) },
   // Risk test: the same views as with the box, kept to check the floating origin and the depth buffer.
   "risk-far": { design: GATE1.design, place: (s, p) => ({ ...s, x: num(p, "x", 60100) + num(p, "dx", 0) }), camera: lowAlong, probes: true },
