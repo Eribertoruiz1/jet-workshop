@@ -14,7 +14,7 @@ import { SCENARIO } from "../../src/flight/scenario.ts";
 import { allWingTables } from "../../src/flight/tables.ts";
 import { aircraftLayout } from "../../src/flight/view3d/aircraft/parts.ts";
 import { PIECE_IDS, reachBelow, wreckPieces } from "../../src/flight/view3d/aircraft/wreck.ts";
-import { HOLD_GRACE_S, HOLD_S, bellySlide, failureCamera, failureFrame, failureKind, failureOf, fireStrength, holdSeconds, smokeStrength, wreckReach } from "../../src/flight/view3d/failure.ts";
+import { HOLD_GRACE_S, HOLD_S, bellySlide, failureCamera, failureFrame, failureKind, failureOf, fireStrength, holdSeconds, piecesOf, smokeStrength, wreckReach } from "../../src/flight/view3d/failure.ts";
 import { poseOf } from "../../src/flight/view3d/pose.ts";
 import { rotate } from "../../src/flight/view3d/quat.ts";
 import { DIVE, DROP, SNAP, type FlightScript } from "../../src/flight/view3d/scripts.ts";
@@ -163,6 +163,7 @@ describe("check 4: how the pieces move", () => {
         const before = paths.get(p.id);
         if (before) {
           // Never back, and never up off the ground: nothing bounces. (The nose is below the ground when the model stops, so its leg comes up to it.)
+          if (p.id === "stubs") continue; // fixed to the middle of the body, and turns with it
           const rest = f.rest.get(p.id)!.position[1];
           expect(p.position[0]).toBeGreaterThanOrEqual(before.x - 1e-9);
           expect(p.position[1]).toBeLessThanOrEqual(Math.max(before.y, rest) + 1e-9);
@@ -176,10 +177,58 @@ describe("check 4: how the pieces move", () => {
     // At rest on the ground, a little buried: not floating, not under it.
     for (const p of failureFrame(f, 4).pieces) {
       const below = reachBelow(f.pieces.get(p.id)!, p.quaternion);
-      expect(p.position[1] - below).toBeLessThan(0);
+      if (p.id !== "stubs") expect(p.position[1] - below).toBeLessThan(0);
       expect(p.position[1] - below).toBeGreaterThan(-0.1 * f.layout.diameter_m);
     }
     expect(failureFrame(f, 3.5).pieces).toEqual(failureFrame(f, 4).pieces);
+  });
+
+  it("go over the ground no faster than the aircraft was going, whatever the speed and the slope of the impact", () => {
+    // As slow as the held picture's four seconds let them be.
+    for (const [vx, vz] of [
+      [8, -2],
+      [-12, -3],
+      [0, -40],
+      [30, -60],
+      [60, -4],
+      [125, -8],
+      [400, -90],
+    ] as const) {
+      const s = with_(crash.state, { vx, vz });
+      const f = failureOf(s, crash.ac)!;
+      const speed = Math.hypot(vx, vz);
+      let before = failureFrame(f, 0);
+      for (let i = 1; i <= 240; i++) {
+        const now = failureFrame(f, i / 60);
+        for (const p of now.pieces) {
+          if (p.id === "stubs") continue; // fixed to the middle of the body, which is there
+          const q = before.pieces.find((b) => b.id === p.id)!;
+          expect(Math.hypot(p.position[0] - q.position[0], p.position[2] - q.position[2]) * 60).toBeLessThanOrEqual(speed * 1.001);
+        }
+        before = now;
+      }
+    }
+  });
+
+  it("a wing that fails low over the ground leaves its halves on it, not under it, and the legs where they were", () => {
+    for (const load of [7.4, -3.1]) {
+      const s = with_(snap.state, { h: 4, outcome: { ...(snap.state.outcome as Extract<Outcome, { kind: "wing-break" }>), loadFactor: load } });
+      const f = failureOf(s, snap.ac)!;
+      for (let t = 0; t <= 4; t += 0.1) {
+        for (const p of failureFrame(f, t).pieces) {
+          if (p.id === "stubs") continue;
+          expect(p.position[1] - reachBelow(f.pieces.get(p.id)!, p.quaternion)).toBeGreaterThan(-0.1 * f.layout.diameter_m);
+        }
+      }
+      expect(failureFrame(f, 4).pieces.map((p) => p.id).sort()).toEqual(["stubs", "wingLeft", "wingRight"]);
+    }
+  });
+
+  it("are cut once for a shape, whatever the engine and the fuel", () => {
+    const a = build(DIVE.design);
+    const b = build({ ...DIVE.design, thrust_N: DIVE.design.thrust_N + 5000 });
+    expect(piecesOf(b)).toBe(piecesOf(a));
+    expect(piecesOf(build({ ...DIVE.design, area_m2: DIVE.design.area_m2 + 5 }))).not.toBe(piecesOf(a));
   });
 
   it("no pilot, few pieces, the whole aircraft in them", () => {
@@ -250,7 +299,7 @@ describe("check 4: the model is not touched", () => {
         const f = failureOf(crash.state, ac)!;
         const L = aircraftLayout(ac).length_m;
         const end = failureFrame(f, 4);
-        expect(end.pieces.length).toBe(PIECE_IDS.length - 1);
+        expect(end.pieces.map((p) => p.id).sort()).toEqual([...PIECE_IDS].sort());
         for (const p of end.pieces) {
           expect(p.position.every(Number.isFinite)).toBe(true);
           expect(p.position[1]).toBeGreaterThan(-0.1);

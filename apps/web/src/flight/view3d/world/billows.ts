@@ -9,7 +9,7 @@
  * not end in a straight line.
  */
 
-import { BufferAttribute, CustomBlending, AddEquation, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, Vector3 } from "three";
+import { BufferAttribute, CustomBlending, AddEquation, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, Vector3, Vector4 } from "three";
 import type { Billow } from "../failure.ts";
 import type { V3 } from "../pose.ts";
 import { sunlight } from "./atmosphere.ts";
@@ -18,22 +18,26 @@ export const MAX_BILLOWS = 160;
 
 const VERTEX = /* glsl */ `
 attribute vec4 place; // middle (frame the GPU draws in) and radius, m
-attribute vec4 look;  // kind (0 dust, 1 smoke, 2 fire), opacity, age, seed
+attribute vec4 look;  // kind (0 dust, 0.25 grit, 1 smoke, 2 fire), opacity, age, seed
 varying vec2 vC;
 varying vec4 vLook;
 varying float vHeight;
 varying float vRadius;
+varying float vGlow;
 uniform float uGround; // height of the ground in that frame
+uniform vec4 uFire;    // middle of the fire (frame the GPU draws in) and how far its light reaches, m; zero without fire
 void main() {
   vC = position.xy;
   vLook = look;
   vRadius = place.w;
   vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
   vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
-  // A flame is a tongue, taller than wide, standing on its place.
-  vec2 shape = look.x > 1.5 ? vec2(0.62, 1.5) : vec2(1.0);
+  // A flame is a torn sheet, taller than wide, standing on its place.
+  vec2 shape = look.x > 1.5 ? vec2(1.0, 1.4) : vec2(1.0);
   vec3 p = place.xyz + (right * position.x * shape.x + up * position.y * shape.y) * place.w;
   vHeight = p.y - uGround;
+  vec3 off = p - uFire.xyz;
+  vGlow = uFire.w > 0.0 ? exp(-dot(off, off) / (uFire.w * uFire.w)) : 0.0;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }
 `;
@@ -44,6 +48,7 @@ varying vec2 vC;
 varying vec4 vLook;
 varying float vHeight;
 varying float vRadius;
+varying float vGlow;
 uniform vec3 uSunView;   // towards the sun, in the camera's axes
 uniform vec3 uUpView;    // up, in the camera's axes
 uniform vec3 uSun;       // sunlight, irradiance facing it
@@ -72,20 +77,23 @@ float fbm(vec3 p) {
 void main() {
   float kind = vLook.x;
   if (kind > 1.5) {
-    // Flame: a tongue that narrows upwards, torn by noise that climbs through it faster than it lives.
+    // Flame: a sheet torn by noise that climbs through it faster than it lives; several licks in each, and none of them alike.
     float y = vC.y * 0.5 + 0.5;
-    vec3 q = vec3(vC.x * 1.1 + vLook.w * 61.0, vC.y * 1.5 - vLook.z * 2.6 + vLook.w * 37.0, vLook.w * 23.0);
-    float n = fbm(q * 1.35);
-    float sway = (noise(vec3(vLook.w * 17.0, y * 2.2 - vLook.z * 1.8, 3.0)) - 0.5) * 0.9 * y;
-    float wide = mix(0.95, 0.1, smoothstep(0.1, 1.0, y)) * smoothstep(0.0, 0.16, y);
-    float body = 1.0 - abs(vC.x + sway) / max(wide, 0.03) + (n - 0.5) * 2.1 - 0.25 * y;
-    float a = smoothstep(0.0, 0.7, body) * vLook.y * (1.0 - smoothstep(0.75, 1.0, abs(vC.x))) * (1.0 - smoothstep(0.8, 1.0, y));
-    a *= smoothstep(-0.02, 0.2, vHeight / vRadius + 0.02);
+    float sway = (noise(vec3(vLook.w * 17.0, y * 2.2 - vLook.z * 1.8, 3.0)) - 0.5) * 0.7 * y;
+    float x = vC.x + sway;
+    vec3 q = vec3(x * 1.5 + vLook.w * 61.0, vC.y * 0.85 - vLook.z * 2.4 + vLook.w * 37.0, vLook.w * 23.0);
+    float n = fbm(q * 1.25);
+    float lick = fbm(vec3(q.x * 2.6, q.y * 0.9, q.z + 5.0));
+    float body = 1.18 - 1.5 * x * x - 1.45 * y + 1.5 * (n - 0.5) + 1.7 * (lick - 0.5) * smoothstep(0.05, 0.7, y);
+    float a = smoothstep(0.0, 0.5, body) * vLook.y * (1.0 - smoothstep(0.7, 0.98, abs(vC.x))) * (1.0 - smoothstep(0.82, 1.0, y));
+    a *= smoothstep(-0.02, 0.16, vHeight / vRadius + 0.02);
     if (a < 0.003) discard;
-    float heat = clamp(smoothstep(0.15, 1.4, body) * 1.1 - 0.35 * y - 0.25 * vLook.z, 0.0, 1.0);
-    vec3 light = mix(vec3(2.3, 0.27, 0.025), vec3(8.5, 2.9, 0.5), heat);
-    light = mix(light, vec3(12.0, 6.4, 2.0), smoothstep(0.72, 1.0, heat));
-    gl_FragColor = vec4(light * a, a * 0.42);
+    float heat = clamp(0.9 * smoothstep(0.1, 1.15, body) - 0.3 * y - 0.2 * vLook.z + 0.35 * (n - 0.5), 0.0, 1.0);
+    vec3 light = mix(vec3(1.9, 0.2, 0.018), vec3(7.0, 1.9, 0.26), smoothstep(0.0, 0.45, heat));
+    light = mix(light, vec3(12.0, 5.6, 1.5), smoothstep(0.42, 0.85, heat));
+    // Where it is thin and high it goes out in soot.
+    light *= 1.0 - 0.75 * smoothstep(0.45, 1.0, y) * (1.0 - smoothstep(0.2, 0.8, body));
+    gl_FragColor = vec4(light * a, a * 0.6);
     return;
   }
   float r2 = dot(vC, vC);
@@ -106,8 +114,10 @@ void main() {
   float face = dot(ball, uSunView);
   float lit = clamp(0.36 + 0.46 * face + 2.1 * (n - lee), 0.03, 1.2);
   float open = 0.55 + 0.45 * dot(ball, uUpView);
-  vec3 albedo = kind < 0.5 ? uDust : uSmoke * mix(1.0, 2.4, vLook.z);
+  vec3 albedo = kind < 0.1 ? uDust : kind < 0.5 ? vec3(0.4, 0.385, 0.36) : uSmoke * mix(1.0, 2.4, vLook.z);
   vec3 colour = albedo / 3.14159265 * (uSun * lit + uSky * (0.35 + 0.75 * open));
+  // The fire lights the smoke and the dust about it, most on the side that faces it: from below.
+  colour += vec3(3.4, 0.72, 0.075) * vGlow * (0.35 + 0.65 * clamp(0.6 - 0.7 * dot(ball, uUpView), 0.0, 1.0)) * (0.55 + 1.6 * max(n - 0.35, 0.0));
   gl_FragColor = vec4(colour * a, a);
 }
 `;
@@ -131,6 +141,7 @@ export function createBillows(sun: V3, sunElevation: number, skyE: V3, dust: V3,
   const light = sunlight(0, sunElevation);
   const uniforms = {
     uGround: { value: 0 },
+    uFire: { value: new Vector4() },
     uSunView: { value: new Vector3() },
     uUpView: { value: new Vector3() },
     uSun: { value: new Vector3(light[0], light[1], light[2]) },
@@ -149,13 +160,25 @@ export function createBillows(sun: V3, sunElevation: number, skyE: V3, dust: V3,
     uniforms.uSunView.value.copy(sunVector).transformDirection(camera.matrixWorldInverse);
     uniforms.uUpView.value.copy(upVector).transformDirection(camera.matrixWorldInverse);
   };
-  const KIND = { dust: 0, smoke: 1, fire: 2 } as const;
+  const KIND = { dust: 0, grit: 0.25, smoke: 1, fire: 2 } as const;
   return {
     object,
     update(list, origin, camera) {
       object.visible = list.length > 0;
       if (!list.length) return;
       uniforms.uGround.value = -origin[1];
+      // Where the fire is, and how far its light reaches into the smoke.
+      const at: [number, number, number] = [0, 0, 0];
+      let burning = 0;
+      let across = 0;
+      for (const b of list) {
+        if (b.kind !== "fire") continue;
+        for (let k = 0; k < 3; k++) at[k]! += b.position[k]! * b.opacity;
+        across += b.radius_m * b.opacity;
+        burning += b.opacity;
+      }
+      if (burning > 0) uniforms.uFire.value.set(at[0] / burning - origin[0], at[1] / burning - origin[1], at[2] / burning - origin[2], 2.6 * (across / burning));
+      else uniforms.uFire.value.set(0, 0, 0, 0);
       // The farthest first: each covers what is behind it.
       const sorted = list
         .filter((b) => b.opacity > 0.004)

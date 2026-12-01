@@ -11,8 +11,9 @@
  * They stand still in the world: there is no wind, and nothing here takes a
  * time. The field is a list of clouds made once from a fixed seed, over a
  * square of 131 km that repeats. It is baked into one texture that the
- * raymarched clouds and their shadows on the ground both read, so the shadow
- * is always that of the cloud that is drawn.
+ * raymarched clouds and their shadows on the ground both read. The clouds
+ * are drawn with their outlines moved aside by noise (`WARP_M` at most) and
+ * worn away by it; their shadows have the outlines of the field.
  */
 
 import { wrap, type V3 } from "../pose.ts";
@@ -27,7 +28,7 @@ export const CUMULUS = { baseMin_m: 2500, baseMax_m: 3500, tallest_m: 1500 } as 
 export const BASE_CODE = { from_m: 2400, span_m: 1200 } as const;
 export const DEPTH_CODE_M = 1600;
 /** Wisps: between these heights, m, one bundle of threads at most in each cell of the air: so long along the route and so long across it. */
-export const WISPS = { from_m: 9000, to_m: 11000, cellX_m: 4096, cellZ_m: 8192 } as const;
+export const WISPS = { from_m: 9000, to_m: 11000, cellX_m: 2048, cellZ_m: 8192 } as const;
 /** Cells of the field a side, each with one group of clouds at most. */
 const CELLS = 24;
 
@@ -73,14 +74,15 @@ export function cumulusList(): Cumulus[] {
       const street = 0.5 + 0.5 * Math.sin((2 * Math.PI * (2 * i + 3 * j)) / CELLS + 0.8 * Math.sin((2 * Math.PI * 3 * i) / CELLS));
       const heapDraws: number[] = [];
       for (let k = 0; k < 49; k++) heapDraws.push(rand());
-      if (draw[0] > 0.16 + 0.52 * street) continue;
-      // Many small ones and a few large.
-      const size = 0.2 + 0.8 * draw[1] ** 2.4;
-      const radius = 1700 * size;
+      if (draw[0] > 0.04 + 0.32 * street ** 1.5) continue;
+      // A few large ones, and their small company.
+      const size = 0.3 + 0.7 * draw[1] ** 1.5;
+      const radius = 1480 * size;
       const x = (i + 0.15 + 0.7 * draw[2]) * cell;
       const z = (j + 0.15 + 0.7 * draw[3]) * cell;
-      const base = CUMULUS.baseMin_m + 150 + (CUMULUS.baseMax_m - CUMULUS.baseMin_m - 300) * (0.35 * draw[4] + 0.65 * (0.5 + 0.5 * Math.sin((2 * Math.PI * (i - 2 * j)) / CELLS)));
-      const depth = Math.min(CUMULUS.tallest_m, (230 + 960 * size) * (0.7 + 0.5 * draw[5]));
+      // The bases of a region are at one level, within a few tens of metres; the level changes slowly over the field.
+      const base = CUMULUS.baseMin_m + 250 + (CUMULUS.baseMax_m - CUMULUS.baseMin_m - 500) * (0.07 * draw[4] + 0.93 * (0.5 + 0.5 * Math.sin((2 * Math.PI * (i - j)) / CELLS)));
+      const depth = Math.min(CUMULUS.tallest_m, (200 + 820 * size) * (0.75 + 0.45 * draw[5]));
       const heaps: Heap[] = [{ x, z, radius_m: radius * 0.6, strength: 0.92 }];
       const count = 7 + Math.floor(heapDraws[0]! * 5);
       for (let k = 0; k < count; k++) {
@@ -177,6 +179,12 @@ export function fieldPlace(world_x: number, world_z: number): readonly [number, 
   return [wrap(world_x, CLOUD_FIELD_M), wrap(world_z, CLOUD_FIELD_M)];
 }
 
+/** What the clouds' shader is given of an eye: its place in the field, and its height. `eye` is in the frame whose origin is `origin`. */
+export function seenFrom(origin: V3, eye: V3): V3 {
+  const [x, z] = fieldPlace(origin[0] + eye[0], origin[2] + eye[2]);
+  return [x, origin[1] + eye[1], z];
+}
+
 /** The field at a world position: how deep in a cloud's column, and the cloud's base and depth there. Filtered as the GPU filters it. */
 export function fieldAt(world_x: number, world_z: number): { column: number; base_m: number; depth_m: number } {
   const f = cloudField();
@@ -207,15 +215,58 @@ export function insideDome(p: V3): boolean {
   return h > 0 && h < 1 && f.column > h ** DOME;
 }
 
-/** Share of the ground under the domes of the field: the cloud cover, seen from straight above. */
-export function planCover(): number {
+/**
+ * The outlines of the field are drawn moved aside by noise, never by more
+ * than this, so they do not show the circles they are made of; and a base is
+ * moved up or down by no more than that, m.
+ */
+export const WARP_M = 170;
+export const WARP_BASE_M = 40;
+
+let nearColumns: Uint8Array | null = null;
+/** For each texel of the field, whether any texel that its drawing may be moved from has cloud in it. */
+function mayHaveColumn(): Uint8Array {
+  if (nearColumns) return nearColumns;
   const f = cloudField();
-  let n = 0;
-  for (let k = 0; k < f.size * f.size; k++) if (f.data[4 * k]! / 255 > COLUMN_FLOOR) n++;
-  return n / (f.size * f.size);
+  const texel = CLOUD_FIELD_M / f.size;
+  // One texel more on each side: the texture is read between four of them.
+  const r = Math.ceil(WARP_M / texel) + 1;
+  const out = new Uint8Array(f.size * f.size);
+  for (let j = 0; j < f.size; j++)
+    for (let i = 0; i < f.size; i++) {
+      if (f.data[4 * (j * f.size + i)]! / 255 <= COLUMN_FLOOR) continue;
+      for (let q = -r; q <= r; q++) for (let p = -r; p <= r; p++) out[((j + q + f.size) % f.size) * f.size + ((i + p + f.size) % f.size)] = 1;
+    }
+  nearColumns = out;
+  return out;
 }
 
-/** Share of the sky the domes cover, seen from a place on the ground: every direction more than `lowest` above the horizon counts by its solid angle. */
+const OFFSETS: readonly (readonly [number, number])[] = [[0, 0], ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => [WARP_M * Math.cos((k * Math.PI) / 4), WARP_M * Math.sin((k * Math.PI) / 4)] as const)];
+
+/** Whether a point may have cloud in it as it is drawn: inside a dome, or inside one once the point is moved as far as its drawing may be. */
+export function mayBeCloud(p: V3): boolean {
+  const f = cloudField();
+  const [x, z] = fieldPlace(p[0], p[2]);
+  const texel = CLOUD_FIELD_M / f.size;
+  if (!mayHaveColumn()[(Math.floor(z / texel) % f.size) * f.size + (Math.floor(x / texel) % f.size)]) return false;
+  for (const up of [0, WARP_BASE_M, -WARP_BASE_M]) for (const [dx, dz] of OFFSETS) if (insideDome([p[0] + dx, p[1] + up, p[2] + dz])) return true;
+  return false;
+}
+
+/** Share of the ground that may have cloud over it, seen from straight above: never less than what is drawn. */
+export function planCover(): number {
+  const f = cloudField();
+  const texel = CLOUD_FIELD_M / f.size;
+  let n = 0;
+  for (let j = 0; j < f.size; j += 2)
+    for (let i = 0; i < f.size; i += 2) {
+      const [x, z] = [(i + 0.5) * texel, (j + 0.5) * texel];
+      if (mayHaveColumn()[j * f.size + i] && OFFSETS.some(([dx, dz]) => fieldAt(x + dx, z + dz).column > COLUMN_FLOOR)) n++;
+    }
+  return (4 * n) / (f.size * f.size);
+}
+
+/** Share of the sky the clouds may cover, seen from a place on the ground: every direction more than `lowest` above the horizon counts by its solid angle. */
 export function skyCover(x_m: number, z_m: number, lowest = (10 * Math.PI) / 180): number {
   let hit = 0;
   let all = 0;
@@ -228,7 +279,7 @@ export function skyCover(x_m: number, z_m: number, lowest = (10 * Math.PI) / 180
       const a = (2 * Math.PI * (k + 0.5)) / 48;
       const d: V3 = [c * Math.cos(a), s, c * Math.sin(a)];
       let inside = false;
-      for (let y = CUMULUS.baseMin_m + 40; y < CUMULUS.baseMax_m + CUMULUS.tallest_m && !inside; y += 90) inside = insideDome([x_m + (d[0] * y) / s, y, z_m + (d[2] * y) / s]);
+      for (let y = CUMULUS.baseMin_m + 40; y < CUMULUS.baseMax_m + CUMULUS.tallest_m && !inside; y += 90) inside = mayBeCloud([x_m + (d[0] * y) / s, y, z_m + (d[2] * y) / s]);
       all++;
       if (inside) hit++;
     }
@@ -243,7 +294,7 @@ export function towardsSun(p: V3, height_m: number, sun: V3): V3 {
 }
 
 /** How far into a cloud's depth its shadow is looked up, and the shares of a column at which the shadow starts and is whole. The ground shader uses the same. */
-export const SHADOW = { into: 0.15, from: 0.16, to: 0.62, most: 0.66 } as const;
+export const SHADOW = { into: 0.15, from: 0.12, to: 0.7, most: 0.58 } as const;
 
 /**
  * How much of the sun a cloud takes from a point, 0 to `SHADOW.most`: the

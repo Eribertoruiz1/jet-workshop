@@ -32,7 +32,7 @@ import { wrap, type V3 } from "../pose.ts";
 import { ATMOSPHERE_GLSL, skyIrradiance } from "./atmosphere.ts";
 import { nestedRings, strip } from "./grids.ts";
 import { SITE_GLSL, type SiteUniforms } from "./buildings.ts";
-import { BASE_CODE, CLOUD_FIELD_M, CUMULUS, DEPTH_CODE_M, SHADOW } from "./cloudField.ts";
+import { BASE_CODE, CLOUD_FIELD_M, CUMULUS, DEPTH_CODE_M, SHADOW, fieldPlace } from "./cloudField.ts";
 import { APRON, HOLD_Z, MARKINGS, PADS, PAVED_END_M, STANDS, TAXIWAYS, TAXI_LINE_Z, VALLEY_HALF_WIDTH_M, type RunwayBox } from "./layout.ts";
 import { HANGARS, MAX_SITE_BOXES, POLES } from "./site.ts";
 import { TERRAIN_HALF_WIDTH_M, TERRAIN_PERIOD_M, bakeTerrain } from "./terrain.ts";
@@ -591,8 +591,9 @@ void main() {
     float spoil = (1.0 - smoothstep(0.9, 2.6, edge)) * (1.0 - gouge);
     float streak = 0.6 + 0.8 * pnoise(vec2(dot(p, normalize(ab + 1e-4)) * 0.35, dot(p, normalize(vec2(-ab.y, ab.x) + 1e-4)) * 6.0) + 40.0, 4096.0);
     // On the desert the crust breaks and is thrown aside; on asphalt it is only scraped.
-    vec3 furrow = mix(albedo * 0.5 * streak, albedo * 0.6 + vec3(0.2) * streak * streak, onRunway);
-    albedo = mix(albedo, furrow, gouge * mix(0.9, 0.6, onRunway));
+    float line = pnoise(vec2(dot(p, normalize(ab + 1e-4)) * 0.05, dot(p, normalize(vec2(-ab.y, ab.x) + 1e-4)) * 9.0) + 90.0, 4096.0);
+    vec3 furrow = mix(albedo * 0.5 * streak, albedo * 0.55 + vec3(0.34, 0.335, 0.32) * smoothstep(0.42, 0.8, line) * mix(1.0, streak, 0.4), onRunway);
+    albedo = mix(albedo, furrow, gouge * mix(0.9, 0.85, onRunway));
     albedo = mix(albedo, uDesert * (0.72 + 0.5 * ragged), 0.5 * spoil * (1.0 - onRunway));
     float broken = 1.0 - 0.92 * onRunway;
     vec2 side = to / max(d, 1e-3);
@@ -813,7 +814,7 @@ export function createGround(runways: readonly RunwayBox[], colours: GroundColou
       shared.uCamera.value.set(camera[0], camera[1], camera[2]);
       shared.uOriginY.value = origin[1];
       shared.uOriginZ.value = origin[2];
-      shared.uCloudOrigin.value.set(wrap(origin[0], CLOUD_FIELD_M), wrap(origin[2], CLOUD_FIELD_M));
+      shared.uCloudOrigin.value.set(...fieldPlace(origin[0], origin[2]));
       shared.uFine.value.set(wrap(origin[0], FINE_PERIOD_M), wrap(origin[2], FINE_PERIOD_M));
       shared.uMid.value.set(wrap(origin[0], MID_PERIOD_M), wrap(origin[2], MID_PERIOD_M));
       shared.uMacro.value.set(wrap(origin[0], MACRO_PERIOD_M), wrap(origin[2], MACRO_PERIOD_M));

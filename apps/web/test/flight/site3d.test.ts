@@ -73,6 +73,13 @@ describe("check 8: where the buildings stand", () => {
 describe("check 5: the rule of the horizon from the control tower", () => {
   const subject = (x: number, h: number): Subject => ({ position: [x, h, 0], length_m: 9.8, axisHeight_m: 1.37 });
   /** Elevations of the picture's bottom and top edges along its middle, and of its centre, rad. The camera has no roll, so the horizon is a level line. */
+  /** How high the relief stands on a bearing from an eye, rad. */
+  const relief = (eye: V3, bearing: number): number => {
+    const [c, s] = [Math.cos(bearing), Math.sin(bearing)];
+    let up = 0;
+    for (let r = 12000; r < 130000; r *= 1.006) up = Math.max(up, Math.atan2(terrainHeight(eye[0] + c * r, eye[2] + s * r) - eye[1], r));
+    return up;
+  };
   const edges = (p: CameraPose): { bottom: number; top: number; fov: number } => {
     const d: V3 = [p.target[0] - p.position[0], p.target[1] - p.position[1], p.target[2] - p.position[2]];
     const centre = Math.atan2(d[1], Math.hypot(d[0], d[2]));
@@ -138,13 +145,45 @@ describe("check 5: the rule of the horizon from the control tower", () => {
     expect(skyline(0, 1)).toBeGreaterThan(0.02);
     expect(skyline(0, 1)).toBeLessThan(0.14);
     expect(skyline(1, 0)).toBeLessThan(0.02);
-    // No crest on those bearings stands higher than it says.
-    for (const a of [0.6, 1.1, 1.57, 2.2, -1.2]) {
-      const [c, s] = [Math.cos(a), Math.sin(a)];
-      for (let r = 16500; r < 60000; r += 400) {
-        const up = Math.atan2(terrainHeight(eye[0] + c * r, s * r) - eye[1], r);
-        expect(up).toBeLessThan(skyline(c, s) + 0.012);
-      }
+    // No crest stands higher than it says, on any bearing. The relief itself, sampled several times closer than the skyline was.
+    let worst = -1;
+    for (let k = 0; k < 360; k++) {
+      const a = (2 * Math.PI * (k + 0.37)) / 360;
+      const up = relief(eye, a);
+      worst = Math.max(worst, up - skyline(Math.cos(a), Math.sin(a)));
     }
+    console.log(`check 5: the relief stands at most ${worst.toFixed(4)} rad over the skyline that is used (negative: under it)`);
+    expect(worst).toBeLessThan(0);
   });
+
+  it("has sky over the relief itself, and not only over the skyline it works with, all across the picture", () => {
+    for (const runway of runways) {
+      const skyline = towerSkyline(runway);
+      const eye = towerEye(runway);
+      let least = 1;
+      let leastAside = 1;
+      for (const [h, from, to, every] of [
+        [0, 0, 2400, 400],
+        [40, -4000, 7000, 1100],
+        [300, 0, 8000, 1000],
+      ] as const) {
+        for (let x = from; x <= to; x += every) {
+          const at = subject(runway.start_m + x, h);
+          const pose = towerPose(runway, at, skyline);
+          const e = edges(pose);
+          const bearing = Math.atan2(-eye[2], at.position[0] - eye[0]);
+          const across = Math.atan(Math.tan((pose.fovDeg * Math.PI) / 360) * (16 / 9));
+          for (const k of [-1, -0.5, 0, 0.5, 1]) {
+            const sky = (e.top - relief(eye, bearing + k * across)) / e.fov;
+            if (k === 0) least = Math.min(least, sky);
+            else leastAside = Math.min(leastAside, sky);
+          }
+        }
+      }
+      console.log(`check 5 (runway at ${runway.start_m} m): least sky over the relief itself, ${(100 * least).toFixed(1)} % of the picture's height in its middle and ${(100 * leastAside).toFixed(1)} % to its sides`);
+      expect(least).toBeGreaterThan(0.1);
+      // To the sides a range may stand taller, seen at a wide angle; there is still sky over it.
+      expect(leastAside).toBeGreaterThan(0);
+    }
+  }, 60000);
 });

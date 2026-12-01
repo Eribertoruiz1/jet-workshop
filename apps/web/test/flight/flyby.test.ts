@@ -55,7 +55,10 @@ describe("check 3: the fly-by camera", () => {
           if (dist(after.position, before.position) !== 0) moved++;
         } else {
           stands++;
-          if (before.stands > 0 && !flybyPassed(before, mover)) early++;
+          // Worked out here and not with the camera's own rule: the aircraft is going away from it, and already several lengths off.
+          const off = [0, 1, 2].map((k) => mover.position[k]! - before.position[k]!);
+          const leaving = off.reduce((a, o, k) => a + o * mover.velocity[k]!, 0) > 0;
+          if (before.stands > 0 && !(leaving && Math.hypot(...off) > 3 * mover.length_m)) early++;
         }
       });
       console.log(`check 3 (${name}): ${stands} stands, lowest ${lowest.toFixed(2)} m`);

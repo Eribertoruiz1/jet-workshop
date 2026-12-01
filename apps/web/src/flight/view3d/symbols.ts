@@ -18,7 +18,7 @@ import type { ConeFrame } from "./world/machCone.ts";
 /** A weight is drawn this long, in body lengths, in the forces layer. */
 export const FORCE_UNIT_L = 0.55;
 /** The Mach cone is drawn no longer and no wider than this, in body lengths; its apex is the nose. */
-export const CONE = { length_L: 2.6, radius_L: 1.3, apexAhead_L: 0.7 } as const;
+export const CONE = { length_L: 2.4, radius_L: 1.05, apexAhead_L: 0.7 } as const;
 
 /** The Mach cone of a frame: none at Mach 1 or below, or with the forces layer off. Its half-angle is asin(1 / M). */
 export function machCone(o: Pick<Observation, "mach" | "gamma">, aircraft: Pick<Aircraft, "bodyLength_m">, drawn: PlanarState, axisHeight_m: number, forces: boolean): ConeFrame | null {

@@ -23,7 +23,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -55,6 +55,7 @@ const MAX_BYTES = 8 * 1024 * 1024;
 const report = { set, started: new Date().toISOString(), browsers: {}, shots: [], comparisons: [], flights: [], checks: {}, console: [] };
 const relative = (path) => path.replace(repoRoot, "").replace(/\\/g, "/").replace(/^\//, "");
 
+const open = new Set();
 async function launch(kind, extra = [], viewport = SIZE) {
   const browser =
     kind === "gpu"
@@ -69,10 +70,13 @@ async function launch(kind, extra = [], viewport = SIZE) {
     if ((m.type() === "warning" || m.type() === "error") && !CAPTURE_NOISE.test(m.text())) messages.push(`${kind} ${m.type()}: ${m.text()}`);
   });
   page.on("pageerror", (e) => messages.push(`${kind} pageerror: ${e.message}`));
-  return { kind, browser, context, page, messages };
+  const b = { kind, browser, context, page, messages };
+  open.add(b);
+  return b;
 }
 
 async function close(b) {
+  open.delete(b);
   report.console.push(...b.messages);
   await b.browser.close();
 }
@@ -160,9 +164,11 @@ async function flybyStrip(b, base, name, t0, span_s) {
     const t = abeam + span_s * (k / 4 - 0.5);
     const { png, said } = await photo(b, base, name, `&t=${t.toFixed(4)}`, `${name}-strip-${k}`);
     pngs.push(png);
+    if (!said.centre.front) throw new Error(`${name}: the aircraft is behind the camera`);
     seen.push({ t: said.state.t, x: said.centre.x, y: said.centre.y, speed_m_s: said.state.speed_m_s, height_m: said.state.h, camera: said.flyby.position });
   }
-  const xs = seen.map((s) => s.x);
+  // Only what is inside the picture counts.
+  const xs = seen.map((s) => Math.min(1, Math.max(0, s.x)));
   const stood = seen.every((s) => JSON.stringify(s.camera) === JSON.stringify(seen[0].camera));
   return { pngs, measured: { shot: name, frames: seen, travelled: Math.round((Math.max(...xs) - Math.min(...xs)) * 1000) / 1000, limit: 0.4, cameraStoodStill: stood } };
 }
@@ -242,6 +248,8 @@ async function pageSet(base, kind) {
   await shot("flight-model");
   await b.page.keyboard.press("m");
   await b.page.keyboard.press("c");
+  await shot("flight-flyby");
+  await b.page.keyboard.press("c");
   await shot("flight-tower");
   await b.page.keyboard.press("c");
   await b.page.keyboard.press("f");
@@ -318,7 +326,7 @@ async function memory(base) {
     await b.page.waitForTimeout(400);
   }
   await close(b);
-  return { rounds, pass: rounds.every((r) => r.geometries === rounds[0].geometries && r.textures === rounds[0].textures) };
+  return { rounds, pass: rounds.every((r) => r.geometries > 0 && r.geometries === rounds[0].geometries && r.textures === rounds[0].textures) };
 }
 
 /**
@@ -347,7 +355,7 @@ async function failures(base) {
     }
     await b.page.waitForSelector(".flight-report", { timeout: 20000 });
     const said = await b.page.evaluate(() => ({ stoppedAt: window.__flight3d.stoppedAt, reportedAt: window.__flight3d.reportedAt, heldFor_s: window.__flight3d.heldFor_s, outcome: window.__flight3d.outcome }));
-    flights.push({ script, outcome: said.outcome, ...seen, skippedWithKey: key, heldFor_s: said.heldFor_s, sameState: JSON.stringify(said.stoppedAt) === JSON.stringify(said.reportedAt), state: said.stoppedAt });
+    flights.push({ script, outcome: said.outcome, ...seen, skippedWithKey: key, heldFor_s: said.heldFor_s, sameState: said.stoppedAt !== undefined && said.reportedAt !== undefined && JSON.stringify(said.stoppedAt) === JSON.stringify(said.reportedAt), state: said.stoppedAt });
   }
   await close(b);
   return { flights, pass: flights.every((f) => f.sameState && f.labelShown && f.title && f.label === "En el momento del fallo" && f.heldFor_s <= 4.2 && (!f.skippedWithKey || f.heldFor_s < 2)) };
@@ -519,6 +527,8 @@ try {
   failed = true;
   report.error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
 } finally {
+  // After an error some browser may still be open, and would keep the script alive.
+  for (const b of open) await close(b).catch(() => {});
   await server.close();
 }
 
@@ -532,8 +542,10 @@ if (set === "all" && !failed && !args.has("no-weight")) {
 }
 
 if (set === "all") {
-  const bytes = committed.reduce((a, f) => a + f.bytes, 0);
-  report.checks.pictures = { count: committed.length, bytes, megabytes: Math.round((bytes / 1048576) * 100) / 100, limit: `${MAX_IMAGES} pictures, 8 MB`, pass: committed.length <= MAX_IMAGES && bytes <= MAX_BYTES, files: committed };
+  // What is in the folder, not what this run wrote: a picture left from an earlier list counts too.
+  const files = existsSync(docDir) ? readdirSync(docDir).map((f) => ({ file: relative(join(docDir, f)), bytes: statSync(join(docDir, f)).size })) : [];
+  const bytes = files.reduce((a, f) => a + f.bytes, 0);
+  report.checks.pictures = { count: files.length, writtenNow: committed.length, bytes, megabytes: Math.round((bytes / 1048576) * 100) / 100, limit: `${MAX_IMAGES} pictures, 8 MB`, pass: files.length <= MAX_IMAGES && files.length === committed.length && bytes <= MAX_BYTES, files };
   report.checks.console = { messages: report.console.length, pass: report.console.length === 0 };
 }
 report.finished = new Date().toISOString();

@@ -96,7 +96,7 @@ void main() {
   float edge = abs(vTrail.x) + 0.55 * (billow - 0.5);
   float across = 1.0 - smoothstep(0.1, 1.0, edge);
   // It forms a little behind the nozzle. The newest point laid is never older than TRAIL_FORMS.x, so its edge is never seen.
-  float alpha = vTrail.z * across * (0.72 + 0.56 * billow) * smoothstep(TRAIL_FORMS.x, TRAIL_FORMS.y, vTrail.y) * (1.0 - smoothstep(0.15, 0.85, life)) * 0.7;
+  float alpha = vTrail.z * across * (0.72 + 0.56 * billow) * smoothstep(TRAIL_FORMS.x, TRAIL_FORMS.y, vTrail.y) * (1.0 - smoothstep(0.15, 0.85, life)) * 0.52;
   gl_FragColor = vec4(uColour * (0.86 + 0.28 * billow), clamp(alpha, 0.0, 1.0));
 }
 `;

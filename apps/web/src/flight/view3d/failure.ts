@@ -93,9 +93,9 @@ export function bellySlide(speed_m_s: number, length_m: number): number {
   return length_m * (0.4 + 0.016 * Math.max(0, speed_m_s));
 }
 
-/** A soft round body of dust, smoke or flame. */
+/** A soft round body of dust, of grit off a runway, of smoke or of flame. */
 export interface Billow {
-  readonly kind: "dust" | "smoke" | "fire";
+  readonly kind: "dust" | "grit" | "smoke" | "fire";
   /** World position of its middle, m */
   readonly position: V3;
   readonly radius_m: number;
@@ -172,15 +172,12 @@ export interface Failure {
   readonly radius_m: number;
 }
 
-const pieceCache = new WeakMap<Aircraft, Map<PieceId, Piece>>();
-/** The pieces of an aircraft, cut once. */
+let lastCut: { readonly shape: string; readonly pieces: Map<PieceId, Piece> } | null = null;
+/** The pieces of an aircraft, cut once for its shape: a change of engine or of fuel cuts nothing again. */
 export function piecesOf(ac: Aircraft): Map<PieceId, Piece> {
-  let m = pieceCache.get(ac);
-  if (!m) {
-    m = new Map(wreckPieces(ac).map((p) => [p.id, p]));
-    pieceCache.set(ac, m);
-  }
-  return m;
+  const shape = [ac.wingId, ac.wingArea_m2, ac.bodyLength_m, ac.span_m, ac.apexStation_m].join(" ");
+  if (lastCut?.shape !== shape) lastCut = { shape, pieces: new Map(wreckPieces(ac).map((p) => [p.id, p])) };
+  return lastCut.pieces;
 }
 
 /** The failure a flight ended in, ready to be shown; null if there is nothing to break. */
@@ -202,7 +199,9 @@ export function failureOf(s: FlightState, ac: Aircraft): Failure | null {
   };
   const lay = (id: PieceId, along: number, right: number, q: Quat, time_s: number): void => {
     const p = pieces.get(id)!;
-    rest.set(id, { position: [pose.position[0] + sense * along, reachBelow(p, q) - BURIED_D * D, pose.position[2] + right], quaternion: q, time_s, start: startOf(p) });
+    const position: V3 = [pose.position[0] + sense * along, reachBelow(p, q) - BURIED_D * D, pose.position[2] + right];
+    const start = startOf(p);
+    rest.set(id, { position, quaternion: q, time_s: noFaster(time_s, Math.hypot(position[0] - start[0], position[2] - start[2]), speed), start });
   };
   if (kind === "ground-crash") {
     for (const id of PIECE_IDS) {
@@ -212,10 +211,10 @@ export function failureOf(s: FlightState, ac: Aircraft): Failure | null {
       lay(id, r.share * reach, r.right_L * L, attitude(r.yaw * DEG, r.pitch * DEG, roll), r.time_s);
     }
   } else if (kind === "hard-landing") {
-    // The legs tore off where the wheels struck, and lie along the mark.
-    lay("legRight", 0.3 * reach, 0.34 * L, attitude(40 * DEG, 0, 88 * DEG), 0.7);
-    lay("legLeft", 0.62 * reach, -0.3 * L, attitude(-65 * DEG, 0, -86 * DEG), 0.9);
-    lay("legNose", 0.45 * reach, 0.1 * L, attitude(20 * DEG, 0, 85 * DEG), 0.8);
+    // The legs tore off where the wheels struck, and lie along the mark: one of them beside the aircraft, on the camera's side.
+    lay("legRight", 0.34 * reach, 0.34 * L, attitude(40 * DEG, 0, 88 * DEG), 0.7);
+    lay("legLeft", 0.9 * reach, -0.46 * L, attitude(-65 * DEG, 0, -86 * DEG), 1.25);
+    lay("legNose", 0.6 * reach, 0.12 * L, attitude(20 * DEG, 0, 85 * DEG), 0.95);
   }
   // What the camera has to hold: the impact, and everything at rest.
   let centre: V3;
@@ -258,6 +257,13 @@ export function failureCamera(f: Failure): CameraPose {
   return { position: [f.centre[0] + d * Math.cos(el) * Math.cos(az), Math.max(c.floor_m, f.centre[1] + d * Math.sin(el)), f.centre[2] + d * Math.cos(el) * Math.sin(az)], target, fovDeg: c.fovDeg };
 }
 
+/** The time a slide takes: at least what keeps it from starting faster than the aircraft was going, within the picture's four seconds. */
+function noFaster(time_s: number, distance_m: number, speed_m_s: number): number {
+  return Math.min(Math.max(time_s, SLIDE_MAX_S), Math.max(time_s, (2 * distance_m) / Math.max(speed_m_s, 1e-3)));
+}
+/** A slide is over before the picture is. */
+const SLIDE_MAX_S = 3.9;
+
 /** Where a piece is after a time: it slides to its place slowing down evenly, comes down at once and never up again, and turns as it goes. */
 function pieceAt(f: Failure, id: PieceId, t: number): PiecePose {
   const r = f.rest.get(id)!;
@@ -281,7 +287,8 @@ function crashScraps(f: Failure, t: number): Scrap[] {
   for (let i = 0; i < SCRAPS; i++) {
     const share = 0.02 + 1.06 * fixed(i + 701) ** 0.85;
     const aside = (fixed(i + 733) - 0.5) * 2;
-    const k = slide(t / (0.7 + 0.7 * fixed(i + 751)));
+    const speed = Math.hypot(f.state.vx, f.state.vz);
+    const k = slide(t / noFaster(0.7 + 0.7 * fixed(i + 751), f.reach_m * share + 0.4 * L * aside * aside, speed));
     const size = L * (0.012 + 0.04 * fixed(i + 761) ** 2);
     const tilt = (fixed(i + 811) - 0.5) * 1.1;
     out.push({
@@ -345,9 +352,9 @@ function crashBillows(f: Failure, t: number): Billow[] {
   // Fire: only with fuel. It burns where the tanks were, low, under the smoke.
   const fire = fireStrength(s.fuel_kg);
   if (fire > 0) {
-    const flames = Math.round(24 + 36 * fire);
+    const flames = Math.round(26 + 38 * fire);
     for (let i = 0; i < flames; i++) {
-      const life = 0.42 + 0.35 * fixed(i + 5);
+      const life = 0.5 + 0.4 * fixed(i + 5);
       const start = 0.1 + 0.4 * fixed(i + 61);
       if (t < start) continue;
       // Each flame licks up, dies and comes again a little aside, for ever the same way.
@@ -355,19 +362,19 @@ function crashBillows(f: Failure, t: number): Billow[] {
       const n = Math.floor(turns);
       const age = turns - n;
       const spot = i * 97 + n * 13;
-      const tail = i % 6 === 0;
+      const tail = i % 8 === 0;
       const at = tail ? pieceAt(f, "tail", t).position : source(t);
-      const spread = L * (tail ? 0.08 : 0.1 + 0.15 * fire);
-      // Tallest in the middle of the fire, low at its edges.
-      const aside = (fixed(spot) - 0.5) * 2;
-      const deep = (fixed(spot + 7) - 0.5) * 2;
-      const tall = 1 - 0.55 * Math.hypot(aside, deep);
-      const radius = L * (0.06 + 0.1 * fire) * (0.55 + 0.6 * fixed(spot + 9)) * tall * (tail ? 0.7 : 1);
+      const spread = L * (tail ? 0.07 : 0.13 + 0.14 * fire);
+      // Tallest in the middle of the fire, low at its edges: one mass, not a row.
+      const aside = (fixed(spot) + fixed(spot + 3) - 1) * 1.35;
+      const deep = (fixed(spot + 7) + fixed(spot + 11) - 1) * 1.1;
+      const tall = 1 - 0.5 * Math.min(1, Math.hypot(aside, deep));
+      const radius = L * (0.075 + 0.14 * fire) * (0.6 + 0.6 * fixed(spot + 9)) * tall * (tail ? 0.55 : 1);
       out.push({
         kind: "fire",
-        position: [at[0] + aside * spread, radius * (1.1 + 0.9 * age), at[2] + deep * 0.75 * spread],
+        position: [at[0] + aside * spread, radius * (1.05 + 0.5 * age), at[2] + deep * 0.75 * spread],
         radius_m: radius,
-        opacity: 0.85 * smooth(0, 0.2, age) * (1 - smooth(0.45, 1, age)),
+        opacity: 0.9 * smooth(0, 0.22, age) * (1 - smooth(0.5, 1, age)),
         age,
         seed: fixed(spot + 1),
       });
@@ -389,8 +396,8 @@ function bellyBillows(f: Failure, t: number): Billow[] {
     if (age < 0 || age > life) continue;
     const along = f.sense * f.reach_m * slide(born / BELLY_TIME_S);
     out.push({
-      kind: "dust",
-      position: [f.state.x + along - f.sense * L * (0.05 + 0.5 * fixed(i + 31)), 0.05 * L + 0.11 * L * Math.sqrt(age) * (0.5 + fixed(i + 401)), (fixed(i + 211) - 0.5) * L * (0.5 + 0.35 * age)],
+      kind: "grit",
+      position: [f.state.x + along - f.sense * L * (0.05 + 0.5 * fixed(i + 31)), 0.05 * L + 0.11 * L * Math.sqrt(age) * (0.5 + fixed(i + 401)), (fixed(i + 211) - 0.5) * L * (0.5 + 0.35 * age) + BELLY.aside_L * L * slide(born / BELLY_TIME_S) ** 2],
       radius_m: L * (0.1 + 0.3 * (1 - Math.exp(-age * 1.1)) + 0.05 * age) * (0.75 + 0.5 * fixed(i + 71)),
       opacity: 0.5 * smooth(0, 0.14, age) * (1 - smooth(0.25 * life, life, age)),
       age: age / life,
@@ -402,6 +409,8 @@ function bellyBillows(f: Failure, t: number): Billow[] {
 
 /** A belly landing slides to a stop in this long, s. */
 export const BELLY_TIME_S = 1.7;
+/** How far it swings as it slides, degrees, and how far off its line it ends, body lengths to the right. Drawing. */
+export const BELLY = { swingDeg: -15, aside_L: 0.22 } as const;
 
 /** The held picture, `t` seconds after the model stopped. */
 export function failureFrame(f: Failure, t: number): FailureFrame {
@@ -413,6 +422,10 @@ export function failureFrame(f: Failure, t: number): FailureFrame {
   if (f.kind === "ground-crash") {
     const pieces = [...f.rest.keys()].map((id) => pieceAt(f, id, time));
     const centre = pieces.find((p) => p.id === "centre")!;
+    // What is left of the wing on its sides goes with the middle of the body.
+    const [a, b] = [f.pieces.get("stubs")!.centre, f.pieces.get("centre")!.centre];
+    const off = rotate(centre.quaternion, [a[0] - b[0], a[1] - b[1], a[2] - b[2]]);
+    pieces.push({ id: "stubs", position: [centre.position[0] + off[0], centre.position[1] + off[1], centre.position[2] + off[2]], quaternion: centre.quaternion });
     const fire = fireStrength(s.fuel_kg);
     return {
       kind: f.kind,
@@ -428,16 +441,18 @@ export function failureFrame(f: Failure, t: number): FailureFrame {
   if (f.kind === "hard-landing") {
     const k = slide(time / BELLY_TIME_S);
     const down = slide(time / 0.28);
-    // On its belly, nose a little low, one wing tip down.
+    // On its belly, nose low, one wing tip down and swung off the line it came along. The tip is as far down as the span lets it go.
     const y = s.h + (0.5 * D - f.layout.axisHeight_m - BURIED_D * D) * down;
-    const q = slerp(pose.quaternion, attitude(-7 * DEG * k, -1.2 * DEG, 4.2 * DEG), down);
+    const lean = Math.min(9 * DEG, Math.asin(Math.min(1, (0.5 * D - BURIED_D * D) / f.layout.wingTipRight[2])));
+    const q = slerp(pose.quaternion, attitude(BELLY.swingDeg * DEG * k, -2.2 * DEG, lean), down);
+    const aside = BELLY.aside_L * L * k * k;
     return {
       kind: f.kind,
       pieces: [...f.rest.keys()].map((id) => pieceAt(f, id, time)),
       scraps: [],
-      hull: { position: [s.x + f.sense * f.reach_m * k, y, 0], quaternion: q, wing: true },
+      hull: { position: [s.x + f.sense * f.reach_m * k, y, aside], quaternion: q, wing: true },
       billows: bellyBillows(f, time),
-      scar: { from: [s.x - f.sense * 0.1 * L, 0], to: [s.x + f.sense * f.reach_m * k, 0], halfWidth_m: 0.06 * L, burnt: [0, 0, 0] },
+      scar: { from: [s.x - f.sense * 0.1 * L, 0], to: [s.x + f.sense * f.reach_m * k, aside], halfWidth_m: 0.075 * L, burnt: [0, 0, 0] },
       centre: f.centre,
       radius_m: f.radius_m,
     };
@@ -456,7 +471,10 @@ export function failureFrame(f: Failure, t: number): FailureFrame {
     // Folded up about the body's axis first, then tumbling slowly.
     const fold = -side * up * (62 * DEG * (1 - Math.exp(-u * 1.7)));
     const q = attitude(side * 24 * DEG * gone, up * (46 * DEG * gone + 9 * DEG * u), fold);
-    pieces.push(onAircraft(f, id, pose, [back, lift, out], q));
+    const piece = onAircraft(f, id, pose, [back, lift, out], q);
+    // Low over the ground, it stops on it.
+    const lowest = piece.position[1] < f.layout.radius_m ? reachBelow(f.pieces.get(id)!, piece.quaternion) - BURIED_D * D : 0;
+    pieces.push(piece.position[1] < lowest ? { ...piece, position: [piece.position[0], lowest, piece.position[2]] } : piece);
   }
   return { kind: f.kind, pieces, scraps: [], hull: { position: pose.position, quaternion: pose.quaternion, wing: false }, billows: [], scar: null, centre: f.centre, radius_m: f.radius_m };
 }

@@ -26,20 +26,24 @@ export const CUTS = {
   nose_L: 0.415,
   tail_L: 0.675,
   /** The wing tears off this far outboard of the body, as a fraction of the half span */
-  wing_b2: 0.1,
+  wing_b2: 0.2,
   /** How ragged the cuts are: along the body (in body lengths) and along the span (as a fraction of the half span) */
   raggedBody_L: 0.034,
-  raggedWing_b2: 0.05,
+  raggedWing_b2: 0.07,
   /** The skin is dark this far from a cut, in body lengths */
-  scorch_L: 0.2,
+  scorch_L: 0.3,
+  /** And where nothing has burnt, only the torn edge itself is, in body lengths */
+  edge_L: 0.014,
 } as const;
 
 export interface PieceMesh {
   readonly material: MaterialKey;
   /** About the piece's own middle */
   readonly mesh: MeshData;
-  /** A shade per vertex, 0 (black) to 1 (clean) */
+  /** A shade per vertex, 0 (black) to 1 (clean): burnt, as a crash leaves it */
   readonly shade: Float32Array;
+  /** The same with nothing burnt: dark only along the torn edge */
+  readonly tear: Float32Array;
 }
 
 export interface Piece {
@@ -115,6 +119,13 @@ export function bend(m: MeshData, move: (p: V3) => V3): MeshData {
   return { positions, normals, uvs: m.uvs, indices: m.indices };
 }
 
+/** A mesh seen from its inside. */
+function insideOut(m: MeshData): MeshData {
+  const indices = new Uint32Array(m.indices.length);
+  for (let t = 0; t < m.indices.length; t += 3) indices.set([m.indices[t]!, m.indices[t + 2]!, m.indices[t + 1]!], t);
+  return { positions: m.positions, normals: m.normals.map((x) => -x), uvs: m.uvs, indices };
+}
+
 /** A mesh moved by an offset. */
 function moved(m: MeshData, by: V3): MeshData {
   const positions = new Float32Array(m.positions.length);
@@ -139,8 +150,8 @@ function tornBody(ac: Aircraft, layout: AircraftLayout, inner: boolean): MeshDat
 }
 
 /** One half of the wing, in strips close enough to be torn. The same panel the flight draws. */
-function tornWing(ac: Aircraft, layout: AircraftLayout, side: 1 | -1): MeshData {
-  const t: Trapezoid = { rootChord: ac.rootChord_m, tipChord: ac.tipChord_m, span: ac.span_m / 2, tanSweep: Math.tan((ac.leadingEdgeSweepDeg * Math.PI) / 180), thickness: ac.wing.planform.thicknessRatio };
+function tornWing(ac: Aircraft, layout: AircraftLayout, side: 1 | -1, inner = 1): MeshData {
+  const t: Trapezoid = { rootChord: ac.rootChord_m, tipChord: ac.tipChord_m, span: ac.span_m / 2, tanSweep: Math.tan((ac.leadingEdgeSweepDeg * Math.PI) / 180), thickness: ac.wing.planform.thicknessRatio * inner };
   const origin: V3 = [layout.stations.origin[0] - ac.apexStation_m, layout.stations.origin[1], 0];
   return liftingPanel(t, { origin, along: [-1, 0, 0], up: [0, 1, 0], side: [0, 0, side] }, { chordwise: 32, spanwise: 72, vRoot: 0.5, vTip: side > 0 ? 1 : 0 });
 }
@@ -183,28 +194,34 @@ export function wreckPieces(ac: Aircraft): Piece[] {
     const s = stationOf(p);
     const near = Math.exp(-(Math.min(Math.abs(s - CUTS.nose_L * L), Math.abs(s - CUTS.tail_L * L)) / (0.07 * L)));
     const u = around(p);
-    const k = (0.018 + 0.1 * near) * (ragged(u + 0.13 * Math.sin(s / (0.11 * L)), seed) - 0.25);
+    const k = (0.03 + 0.14 * near) * (ragged(u + 0.13 * Math.sin(s / (0.11 * L)), seed) - 0.25);
     return [p[0], axisY + (p[1] - axisY) * (1 + k), p[2] * (1 + k)];
   };
   const dentWing = (p: V3): V3 => {
     const z = Math.abs(p[2]);
-    const lift = 0.02 * L * (z / b2) ** 2 * Math.sin((z / b2) * 5 + stationOf(p) / (0.2 * L)) + 0.012 * L * Math.exp(-(z - D / 2) / (0.1 * b2)) * ragged(chordAt(p), 23);
+    const lift = 0.034 * L * (z / b2) ** 2 * Math.sin((z / b2) * 5 + stationOf(p) / (0.2 * L)) + 0.016 * L * Math.exp(-Math.abs(z - D / 2 - CUTS.wing_b2 * b2) / (0.1 * b2)) * ragged(chordAt(p), 23);
     return [p[0], p[1] + lift, p[2]];
   };
 
-  const bags: Record<PieceId, { material: MaterialKey; mesh: MeshData; shadeOf: (p: V3) => number }[]> = { nose: [], centre: [], tail: [], wingRight: [], wingLeft: [], stubs: [], legRight: [], legLeft: [], legNose: [] };
+  const bags: Record<PieceId, { material: MaterialKey; mesh: MeshData; shadeOf: (p: V3) => number; tearOf: (p: V3) => number }[]> = { nose: [], centre: [], tail: [], wingRight: [], wingLeft: [], stubs: [], legRight: [], legLeft: [], legNose: [] };
   const scorch = (d: number): number => {
     const k = Math.min(1, Math.max(0, d / (CUTS.scorch_L * L)));
     return 0.08 + 0.92 * k * k * (3 - 2 * k);
   };
   const bodyShade = (p: V3): number => {
     const s = stationOf(p);
-    return scorch(Math.min(Math.abs(s - CUTS.nose_L * L), Math.abs(s - CUTS.tail_L * L)) + 0.05 * L * ragged(around(p), 31)) * (0.86 + 0.14 * ragged(around(p) + s / L, 41));
+    return scorch(Math.min(Math.abs(s - CUTS.nose_L * L), Math.abs(s - CUTS.tail_L * L)) + 0.07 * L * ragged(around(p), 31)) * (0.74 + 0.26 * ragged(around(p) + (2 * s) / L, 41));
   };
-  const wingShade = (p: V3): number => scorch(Math.max(0, Math.abs(p[2]) - D / 2 - CUTS.wing_b2 * b2) * 1.3 + 0.04 * L * ragged(chordAt(p), 37));
+  const wingShade = (p: V3): number => scorch(Math.abs(Math.abs(p[2]) - D / 2 - CUTS.wing_b2 * b2) * 1.1 + 0.06 * L * ragged(chordAt(p), 37)) * (0.8 + 0.2 * ragged(chordAt(p) + (3 * Math.abs(p[2])) / b2, 43));
   const clean = (): number => 0.85;
-  const put = (id: PieceId, material: MaterialKey, mesh: MeshData, shadeOf: (p: V3) => number): void => {
-    if (mesh.indices.length) bags[id].push({ material, mesh, shadeOf });
+  const whole = (): number => 1;
+  /** Dark where the skin of the wing tore: a hand's breadth of bent, cracked sheet. */
+  const wingTear = (p: V3): number => {
+    const d = Math.max(0, Math.abs(Math.abs(p[2]) - wingCut(p)) - 0.4 * CUTS.edge_L * L) / (CUTS.edge_L * L);
+    return 1 - 0.8 * Math.exp(-d * d);
+  };
+  const put = (id: PieceId, material: MaterialKey, mesh: MeshData, shadeOf: (p: V3) => number, tearOf: (p: V3) => number = whole): void => {
+    if (mesh.indices.length) bags[id].push({ material, mesh, shadeOf, tearOf });
   };
   /** Shares a mesh of the body between the nose, the centre and the tail. */
   const share = (material: MaterialKey, mesh: MeshData, seed: number): void => {
@@ -240,8 +257,13 @@ export function wreckPieces(ac: Aircraft): Piece[] {
   for (const side of [1, -1] as const) {
     const wing = tornWing(ac, layout, side);
     const bent = bend(wing, dentWing);
-    put(side > 0 ? "wingRight" : "wingLeft", "skinWing", cutMesh(bent, (p) => Math.abs(p[2]) > wingCut(p)), wingShade);
-    put("stubs", "skinWing", cutMesh(wing, (p) => Math.abs(p[2]) <= wingCut(p)), wingShade);
+    put(side > 0 ? "wingRight" : "wingLeft", "skinWing", cutMesh(bent, (p) => Math.abs(p[2]) > wingCut(p)), wingShade, wingTear);
+    put("stubs", "skinWing", cutMesh(wing, (p) => Math.abs(p[2]) <= wingCut(p)), wingShade, wingTear);
+    // What shows inside it where it tore: dark, and only near the tear.
+    const lining = insideOut(tornWing(ac, layout, side, 0.86));
+    const near = (p: V3): boolean => Math.abs(Math.abs(p[2]) - D / 2 - CUTS.wing_b2 * b2) < 0.3 * b2;
+    put(side > 0 ? "wingRight" : "wingLeft", "soot", cutMesh(bend(lining, dentWing), (p) => Math.abs(p[2]) > wingCut(p) && near(p)), clean);
+    put("stubs", "soot", cutMesh(lining, (p) => Math.abs(p[2]) <= wingCut(p) && near(p)), clean);
   }
 
   return PIECE_IDS.map((id) => {
@@ -257,11 +279,16 @@ export function wreckPieces(ac: Aircraft): Piece[] {
     return {
       id,
       centre,
-      meshes: bags[id].map(({ material, mesh, shadeOf }) => {
+      meshes: bags[id].map(({ material, mesh, shadeOf, tearOf }) => {
         const n = mesh.positions.length / 3;
         const shade = new Float32Array(n);
-        for (let i = 0; i < n; i++) shade[i] = Math.min(1, Math.max(0.04, shadeOf([mesh.positions[3 * i]!, mesh.positions[3 * i + 1]!, mesh.positions[3 * i + 2]!])));
-        return { material, mesh: moved(mesh, [-centre[0], -centre[1], -centre[2]]), shade };
+        const tear = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          const p: V3 = [mesh.positions[3 * i]!, mesh.positions[3 * i + 1]!, mesh.positions[3 * i + 2]!];
+          shade[i] = Math.min(1, Math.max(0.04, shadeOf(p)));
+          tear[i] = Math.min(1, Math.max(0.04, tearOf(p)));
+        }
+        return { material, mesh: moved(mesh, [-centre[0], -centre[1], -centre[2]]), shade, tear };
       }),
     };
   });

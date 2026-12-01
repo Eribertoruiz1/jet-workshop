@@ -288,6 +288,8 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
         wreck.dispose();
       }
       model = buildAircraftModel(ac, materials);
+      const l = model.layout;
+      materials.bodyMirror.value.set(l.axisHeight_m, l.diameter_m / 2, l.nozzleExit[0], l.noseTip[0]);
       craft.add(model.object);
       wreck = buildWreckModel(piecesOf(ac), materials, wreckMaterials);
       scene.add(wreck.object);
@@ -307,13 +309,14 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
 
       let shadow: GroundShadow | null = null;
       if (model) {
-        model.setGear(frame.gear);
         model.setCrew(frame.crew);
         model.setModelLayer(frame.modelLayer && !frame.failure);
         const lay = model.layout;
         const fail = frame.failure ?? null;
         craft.visible = !fail || fail.hull !== null;
-        model.setLost({ wing: fail?.hull?.wing === false, gear: fail !== null });
+        // The legs are in pieces after a hard landing, and not after a wing has failed: they are where they were.
+        model.setLost({ wing: fail?.hull?.wing === false, gear: fail?.kind === "hard-landing" });
+        model.setGear(frame.gear);
         if (fail && wreck) wreck.show(fail.pieces, fail.scraps, fail.kind === "ground-crash" ? "burnt" : "torn", origin);
         else wreck?.hide();
         if (fail) centre.set(fail.centre[0] - origin[0], fail.centre[1] - origin[1], fail.centre[2] - origin[2]);

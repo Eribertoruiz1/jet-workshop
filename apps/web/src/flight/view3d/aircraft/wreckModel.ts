@@ -8,7 +8,7 @@ import { BufferAttribute, BufferGeometry, Color, DoubleSide, DynamicDrawUsage, G
 import { SCRAPS, type PiecePose, type Scrap } from "../failure.ts";
 import { toRender, type V3 } from "../pose.ts";
 import { OVER_LAYER } from "../renderer.ts";
-import { SHADOW_LAYER, type AircraftMaterials } from "./model.ts";
+import { SHADOW_LAYER, worked, type AircraftMaterials } from "./model.ts";
 import { PIECE_IDS, type Piece, type PieceId } from "./wreck.ts";
 
 /** Dust of the desert on what slid through it: how much of the metal's own colour is left. Drawing, set by eye. */
@@ -29,9 +29,8 @@ export function createWreckMaterials(materials: AircraftMaterials): WreckMateria
   for (const [key, m] of Object.entries(materials)) {
     if (key === "ghost" || !(m instanceof MeshStandardMaterial)) continue;
     const metal = key.startsWith("skin");
-    const b = m.clone();
-    b.onBeforeCompile = m.onBeforeCompile;
-    b.customProgramCacheKey = m.customProgramCacheKey;
+    // A piece has axes of its own: it mirrors the sky and the ground, and no body beside it.
+    const b = metal ? worked(m.clone()) : m.clone();
     b.vertexColors = true;
     if (metal) {
       b.color = m.color.clone().multiply(DUSTED);
@@ -39,9 +38,8 @@ export function createWreckMaterials(materials: AircraftMaterials): WreckMateria
       b.side = DoubleSide;
     }
     burnt.set(m, b);
-    const t = m.clone();
-    t.onBeforeCompile = m.onBeforeCompile;
-    t.customProgramCacheKey = m.customProgramCacheKey;
+    const t = metal ? worked(m.clone()) : m.clone();
+    t.vertexColors = true;
     if (metal) t.side = DoubleSide;
     torn.set(m, t);
   }
@@ -69,19 +67,23 @@ export function buildWreckModel(pieces: ReadonlyMap<PieceId, Piece>, materials: 
   const object = new Group();
   object.visible = false;
   const geometries: BufferGeometry[] = [];
-  const groups = new Map<PieceId, { group: Group; meshes: { mesh: Mesh; base: Material }[] }>();
+  const groups = new Map<PieceId, { group: Group; meshes: { mesh: Mesh; base: Material; colours: { burnt: BufferAttribute; torn: BufferAttribute } }[] }>();
+  const grey = (shade: Float32Array): BufferAttribute => {
+    const colours = new Float32Array(shade.length * 3);
+    for (let i = 0; i < shade.length; i++) colours.fill(shade[i]!, 3 * i, 3 * i + 3);
+    return new BufferAttribute(colours, 3);
+  };
   for (const id of PIECE_IDS) {
     const piece = pieces.get(id)!;
     const group = new Group();
-    const meshes: { mesh: Mesh; base: Material }[] = [];
-    for (const { material, mesh, shade } of piece.meshes) {
+    const meshes: { mesh: Mesh; base: Material; colours: { burnt: BufferAttribute; torn: BufferAttribute } }[] = [];
+    for (const { material, mesh, shade, tear } of piece.meshes) {
       const g = new BufferGeometry();
       g.setAttribute("position", new BufferAttribute(mesh.positions, 3));
       g.setAttribute("normal", new BufferAttribute(mesh.normals, 3));
       g.setAttribute("uv", new BufferAttribute(mesh.uvs, 2));
-      const colours = new Float32Array(shade.length * 3);
-      for (let i = 0; i < shade.length; i++) colours.fill(shade[i]!, 3 * i, 3 * i + 3);
-      g.setAttribute("color", new BufferAttribute(colours, 3));
+      const colours = { burnt: grey(shade), torn: grey(tear) };
+      g.setAttribute("color", colours.burnt);
       g.setIndex(new BufferAttribute(mesh.indices, 1));
       g.computeBoundingSphere();
       geometries.push(g);
@@ -95,7 +97,7 @@ export function buildWreckModel(pieces: ReadonlyMap<PieceId, Piece>, materials: 
         m.layers.set(OVER_LAYER);
       }
       group.add(m);
-      meshes.push({ mesh: m, base });
+      meshes.push({ mesh: m, base, colours });
     }
     object.add(group);
     groups.set(id, { group, meshes });
@@ -133,7 +135,11 @@ export function buildWreckModel(pieces: ReadonlyMap<PieceId, Piece>, materials: 
       scrapMesh.instanceMatrix.needsUpdate = true;
       if (wanted !== finish) {
         finish = wanted;
-        for (const { meshes } of groups.values()) for (const { mesh, base } of meshes) mesh.material = wreck[finish].get(base) ?? base;
+        for (const { meshes } of groups.values())
+          for (const { mesh, base, colours } of meshes) {
+            mesh.material = wreck[finish].get(base) ?? base;
+            mesh.geometry.setAttribute("color", colours[finish]);
+          }
       }
       for (const { group } of groups.values()) group.visible = false;
       for (const p of poses) {

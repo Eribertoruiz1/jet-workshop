@@ -251,10 +251,13 @@ export function createGfx(canvas: HTMLCanvasElement, options: GfxOptions = {}): 
         const shadows = renderer.shadowMap.autoUpdate;
         renderer.autoClear = false;
         renderer.shadowMap.autoUpdate = false;
-        renderer.setRenderTarget(target);
-        renderer.render(scene, camera);
-        renderer.autoClear = true;
-        renderer.shadowMap.autoUpdate = shadows;
+        try {
+          renderer.setRenderTarget(target);
+          renderer.render(scene, camera);
+        } finally {
+          renderer.autoClear = true;
+          renderer.shadowMap.autoUpdate = shadows;
+        }
       }
       renderer.setRenderTarget(null);
       renderer.toneMapping = tone;

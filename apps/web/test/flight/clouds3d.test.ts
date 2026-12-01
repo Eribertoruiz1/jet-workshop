@@ -3,10 +3,11 @@
  * the world, and throw their shadow where the sun's direction says.
  */
 
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { wrap, type V3 } from "../../src/flight/view3d/pose.ts";
 import { SUN_ELEVATION, sunDirection } from "../../src/flight/view3d/stage.ts";
-import { CLOUD_FIELD_M, CUMULUS, NOISE_SIZE, SHADOW, WISPS, cloudField, cloudNoise, cloudShadow, cumulusList, fieldAt, fieldPlace, insideDome, planCover, skyCover, towardsSun } from "../../src/flight/view3d/world/cloudField.ts";
+import { CLOUD_FIELD_M, CUMULUS, NOISE_SIZE, SHADOW, WISPS, cloudField, cloudNoise, cloudShadow, cumulusList, fieldAt, fieldPlace, insideDome, mayBeCloud, planCover, seenFrom, skyCover, towardsSun, WARP_BASE_M, WARP_M } from "../../src/flight/view3d/world/cloudField.ts";
 
 const sun = sunDirection();
 
@@ -37,12 +38,22 @@ describe("check 7: the clouds", () => {
     // The field is made once, from a fixed seed, and takes no time.
     expect(cloudField()).toBe(cloudField());
     expect(cumulusList()).toEqual(cumulusList());
-    // What the shaders are given is the place of the eye in the field. However the frame's origin moves, a cloud's place in it is the same.
+    // What the clouds' shader is given of the eye, and the ground's of its origin. However the frame's origin moves, what they add to it to
+    // reach a cloud leads to the same place of the field.
     const cloud: V3 = [40306, 3246, -931];
-    for (const origin of [0, 137.31, 25000.5, 60000.123, -8000]) {
-      const eye = 12.5;
-      const toCloud = cloud[0] - origin - eye;
-      expect(wrap(wrap(origin + eye, CLOUD_FIELD_M) + toCloud, CLOUD_FIELD_M)).toBeCloseTo(fieldPlace(cloud[0], cloud[2])[0], 6);
+    const there = fieldPlace(cloud[0], cloud[2]);
+    for (const x of [0, 137.31, 25000.5, 60000.123, -8000]) {
+      for (const z of [0, -163.4, 911.7]) {
+        const origin: V3 = [x, 512, z];
+        const eye: V3 = [12.5, 3, -40];
+        const seen = seenFrom(origin, eye);
+        expect(seen[1]).toBe(515);
+        expect(wrap(seen[0] + (cloud[0] - origin[0] - eye[0]), CLOUD_FIELD_M)).toBeCloseTo(there[0], 6);
+        expect(wrap(seen[2] + (cloud[2] - origin[2] - eye[2]), CLOUD_FIELD_M)).toBeCloseTo(there[1], 6);
+        const ground = fieldPlace(origin[0], origin[2]);
+        expect(wrap(ground[0] + (cloud[0] - origin[0]), CLOUD_FIELD_M)).toBeCloseTo(there[0], 6);
+        expect(wrap(ground[1] + (cloud[2] - origin[2]), CLOUD_FIELD_M)).toBeCloseTo(there[1], 6);
+      }
     }
     // And it repeats exactly at its period.
     for (const [x, z] of [
@@ -64,6 +75,26 @@ describe("check 7: the clouds", () => {
       expect(insideDome([c.x, c.base_m - 30, c.z])).toBe(false);
       expect(insideDome([c.x, c.base_m + c.depth_m + 30, c.z])).toBe(false);
     }
+  });
+
+  it("may be drawn only where their dome is, or as far from it as the drawing moves their outlines", () => {
+    const fragment = readFileSync(new URL("../../src/flight/view3d/world/clouds.ts", import.meta.url), "utf8");
+    // The shader moves a place by WARP_M at most (each axis by its share), and a base by 24 m and 16 m.
+    expect(fragment).toContain("Math.floor(WARP_M / Math.SQRT2)");
+    expect(fragment).toContain("+ 24.0 * w.a;");
+    expect(fragment).toContain("base += 16.0 * clamp(");
+    expect(24 + 16).toBeLessThanOrEqual(WARP_BASE_M);
+    for (const c of cumulusList().slice(0, 30)) {
+      const up = c.base_m + 0.2 * c.depth_m;
+      expect(mayBeCloud([c.x, up, c.z])).toBe(true);
+      // Out along the route until the dome ends: cloud may still be drawn a little farther, and not farther than that.
+      let edge = 0;
+      for (let d = 0; d < 9000; d += 20) if (insideDome([c.x + d, up, c.z])) edge = d;
+      expect(mayBeCloud([c.x + edge + 0.5 * WARP_M, up, c.z])).toBe(true);
+    }
+    let outside = 0;
+    for (let x = 0; x < CLOUD_FIELD_M; x += 4099) if (!mayBeCloud([x, 3200, 0.37 * x])) outside++;
+    expect(outside).toBeGreaterThan(20);
   });
 
   it("throw their shadow where the sun's direction says: ahead of them and to the right, as far as their height asks", () => {
