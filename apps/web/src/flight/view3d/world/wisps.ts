@@ -233,6 +233,8 @@ export interface Wisps {
   march(renderer: WebGLRenderer, camera: PerspectiveCamera, depth: DepthTexture, reversed: boolean): void;
   /** Places the wisps: the origin of the frame the GPU draws in, and the eye in that frame. */
   update(origin: V3, eye: V3): void;
+  /** Compiles the march and sends its noise and its target to the GPU now, so that none of it stops the picture the first time the wisps are seen, high in a climb. */
+  compile(renderer: WebGLRenderer, camera: PerspectiveCamera): void;
   dispose(): void;
 }
 
@@ -289,6 +291,11 @@ export function createWisps(sunDir: V3): Wisps {
       renderer.setRenderTarget(target);
       renderer.render(scene, camera);
       renderer.setRenderTarget(null);
+    },
+    compile(renderer, camera) {
+      renderer.compile(scene, camera);
+      renderer.initTexture(noise);
+      renderer.initRenderTarget(target);
     },
     update(origin, eye) {
       uniforms.uEye.value.set(...seenFrom(origin, eye));

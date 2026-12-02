@@ -386,7 +386,12 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
       camera.updateProjectionMatrix();
       if (!compiled && model) {
         compiled = true;
+        // Everything that may be drawn later, hidden or not: a program built in the middle of a flight stops the picture. The wisps are
+        // also drawn once, at nothing (they are not seen from this height): the driver finishes its work on a program the first time it
+        // draws with it. The next frame hides them again.
+        if (wisps) wisps.overlay.visible = true;
         gfx.compile(scene, camera);
+        wisps?.compile(renderer, camera);
       }
       gfx.draw(scene, camera, between);
     },
