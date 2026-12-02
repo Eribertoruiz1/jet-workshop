@@ -625,14 +625,6 @@ body.flight-body {
   stroke-width: 3;
 }
 
-.flight-hud-edge path.flight-hud-cone {
-  stroke-width: 2.6;
-}
-
-.flight-hud-ink path.flight-hud-cone {
-  stroke-width: 0.9;
-}
-
 .flight-hud-label {
   fill: var(--hud-ink);
   stroke: var(--hud-edge);
@@ -742,6 +734,45 @@ body.flight-body {
 }
 
 .flight-hud-warnings span[data-on="0"] {
+  display: none;
+}
+
+/* After a failure the model has stopped: the title over the scene, and over each group of readings the moment they belong to. */
+.flight-hud-ended-title {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.flight-hud-ended {
+  display: none;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--hud-ink);
+}
+
+.flight-hud[data-ended="1"] .flight-hud-ended {
+  display: block;
+}
+
+.flight-hud[data-ended="1"] .flight-hud-corner > :not(.flight-hud-ended),
+.flight-hud[data-ended="1"] .flight-hud-stack > :not(.flight-hud-ended) {
+  opacity: 0.62;
+}
+
+.flight-hud[data-ended="1"] .flight-hud-stack {
+  opacity: 1 !important;
+}
+
+/* Nothing to switch once the model has stopped. */
+.flight-hud[data-ended="1"] ~ .flight-hud-switches,
+.flight-hud[data-ended="1"] ~ .flight-hud-keys {
   display: none;
 }
 

@@ -14,10 +14,11 @@ import { LANDING_RUNWAY_START_M, SCENARIO } from "../../src/flight/scenario.ts";
 import { allWingTables } from "../../src/flight/tables.ts";
 import { aircraftLayout } from "../../src/flight/view3d/aircraft/parts.ts";
 import { CHASE, TOWER, chasePose, chaseStart, chaseStep, flightElevation, hangarPose, towerPose, towerPosition } from "../../src/flight/view3d/camera.ts";
-import { CONTRAIL_BELOW_K, FOV, contrailStrength, dustStrength, forceArrow, fovFor, machConeAngle, machConeLines, shakeAmplitude, shakeOffset } from "../../src/flight/view3d/effects.ts";
+import { CONTRAIL_BELOW_K, FOV, contrailStrength, dustStrength, forceArrow, fovFor, machConeAngle, machConeSurface, shakeAmplitude, shakeOffset } from "../../src/flight/view3d/effects.ts";
 import { blend, directionAt, floatingOrigin, poseOf, toRender, velocityOf, wrap, type V3 } from "../../src/flight/view3d/pose.ts";
 import { CRUISE, crossing } from "../../src/flight/view3d/scripts.ts";
 import { sunDirection } from "../../src/flight/view3d/stage.ts";
+import { machCone } from "../../src/flight/view3d/symbols.ts";
 import { flightFrame, hangarFrame, viewStart, viewStep, type ViewState } from "../../src/flight/view3d/view.ts";
 import { BETA_MIE_EXTINCTION, BETA_RAYLEIGH, KOSCHMIEDER, VISIBILITY_M, scatter, reach, skyIrradiance, skyRadiance, sunTransmittance, transmittance } from "../../src/flight/view3d/world/atmosphere.ts";
 import { APRON, RUNWAY_WIDTH_M, TAXIWAYS, VALLEY_HALF_WIDTH_M, nearestRunway, runwayBoxes } from "../../src/flight/view3d/world/layout.ts";
@@ -125,17 +126,49 @@ describe("check 6: the effects the model drives", () => {
     console.log(`check 6: Mach cone half-angle at M 1.05, 1.18 and 1.2885: ${[1.05, 1.18, 1.2885].map((m) => ((machConeAngle(m)! * 180) / Math.PI).toFixed(3)).join(", ")} deg`);
   });
 
-  it("Mach cone lines open backwards at that angle about the direction of flight", () => {
+  // Brief 009, piece 5: the cone is a surface, no longer a ring and twelve lines. What is checked is the surface that is drawn.
+  it("Mach cone: every point of the surface lies at asin(1 / M) about the direction of flight, behind the apex", () => {
     const apex: V3 = [100, 50, 0];
     const dir = directionAt(0.2);
-    const mu = machConeAngle(1.4)!;
-    const { rays, ring } = machConeLines(apex, dir, mu, 30, 12);
-    expect(rays.length).toBe(12);
-    for (const p of [...rays, ...ring]) {
-      const v: V3 = [p[0] - apex[0], p[1] - apex[1], p[2] - apex[2]];
-      const along = -(v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2]);
-      expect(along).toBeCloseTo(30, 9);
-      expect(Math.acos(along / len(v))).toBeCloseTo(mu, 9);
+    for (const m of [1.02, 1.05, 1.3, 1.4, 2]) {
+      const mu = machConeAngle(m)!;
+      const { positions, normals, along } = machConeSurface(apex, dir, mu, 30);
+      let widest = 0;
+      for (let i = 0; i < positions.length; i += 3) {
+        const v: V3 = [positions[i]! - apex[0], positions[i + 1]! - apex[1], positions[i + 2]! - apex[2]];
+        const l = len(v);
+        if (along[(2 * i) / 3]! === 0) {
+          expect(l).toBeLessThan(1e-4);
+          continue;
+        }
+        const back = -(v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2]);
+        expect(back).toBeGreaterThan(0);
+        expect(Math.acos(Math.min(1, back / l))).toBeCloseTo(mu, 3);
+        // The normal is across the sheet.
+        const across = (v[0] * normals[i]! + v[1] * normals[i + 1]! + v[2] * normals[i + 2]!) / l;
+        expect(Math.abs(across)).toBeLessThan(1e-4);
+        widest = Math.max(widest, l);
+      }
+      expect(widest).toBeCloseTo(30 / Math.cos(mu), 2);
+    }
+  });
+
+  it("Mach cone: in the forces layer only, above Mach 1 only, from the nose, with the computed angle", () => {
+    const ac = make();
+    const layout = aircraftLayout(ac);
+    const at = { x: 5000, h: 3000, theta: 0.1 };
+    expect(machCone({ mach: 1.2, gamma: 0.05 }, ac, at, layout.axisHeight_m, false)).toBeNull();
+    expect(machCone({ mach: 1, gamma: 0 }, ac, at, layout.axisHeight_m, true)).toBeNull();
+    expect(machCone({ mach: 0.98, gamma: 0 }, ac, at, layout.axisHeight_m, true)).toBeNull();
+    for (const mach of [1.001, 1.05, 1.3, 2.2]) {
+      const c = machCone({ mach, gamma: 0.05 }, ac, at, layout.axisHeight_m, true)!;
+      expect(c.halfAngle).toBe(Math.asin(1 / mach));
+      expect(c.direction).toEqual(directionAt(0.05));
+      expect(c.length_m).toBeGreaterThan(0);
+      // The apex is the tip of the body's nose.
+      const p = poseOf(at);
+      const nose: V3 = [0, 1].map((k) => p.position[k]! + p.forward[k]! * layout.noseTip[0] + p.up[k]! * layout.noseTip[1]).concat(0) as unknown as V3;
+      expect(len([c.apex[0] - nose[0], c.apex[1] - nose[1], c.apex[2] - nose[2]])).toBeLessThan(1e-9);
     }
   });
 
@@ -232,15 +265,16 @@ describe("the cameras", () => {
     }
   });
 
-  it("tower: stands still by the nearest runway and keeps the aircraft the same size in the picture", () => {
+  // Brief 009, piece 4: the tower camera now stands in the cab of the control tower, and its lens no longer keeps the aircraft the same
+  // size if that loses the horizon. Its rule is tested in site3d.test.ts; what does not change is here.
+  it("tower: stands still by the nearest runway and looks towards the aircraft", () => {
     const [first, second] = runwayBoxes(SCENARIO);
-    expect(towerPosition(first!)).toEqual([first!.start_m + TOWER.along * first!.length_m, TOWER.height_m, -TOWER.left_m]);
     const near = towerPose(first!, { ...subject, position: [1200, 5, 0] });
     const far = towerPose(first!, { ...subject, position: [2800, 300, 0] });
+    expect(near.position).toEqual(towerPosition(first!));
     expect(near.position).toEqual(far.position);
-    const size = (p: typeof near): number => layout.length_m / (2 * Math.hypot(p.target[0] - p.position[0], p.target[1] - p.position[1], p.target[2] - p.position[2]) * Math.tan((p.fovDeg * DEG) / 2));
-    expect(size(near)).toBeCloseTo(TOWER.fill, 6);
-    expect(size(far)).toBeCloseTo(TOWER.fill, 6);
+    expect(near.fovDeg).toBeLessThanOrEqual(TOWER.maxFovDeg);
+    expect(far.target[0]).toBeGreaterThan(near.target[0]);
     expect(towerPose(second!, subject).position[0]).toBeGreaterThan(LANDING_RUNWAY_START_M);
   });
 

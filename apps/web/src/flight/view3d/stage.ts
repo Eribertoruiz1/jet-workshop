@@ -27,6 +27,7 @@ import {
   UnsignedByteType,
   Vector2,
   Vector3,
+  Vector4,
   WebGLRenderTarget,
 } from "three";
 import { BIELAT_BODY } from "@jet-workshop/physics";
@@ -34,14 +35,21 @@ import type { Aircraft, Scenario } from "@jet-workshop/physics/flight";
 import { SHADOW_LAYER, buildAircraftModel, createAircraftMaterials, disposeAircraftMaterials, type AircraftMaterials, type AircraftModel } from "./aircraft/model.ts";
 import { createPaint, type Paint } from "./aircraft/paint.ts";
 import type { AircraftLayout } from "./aircraft/parts.ts";
+import { buildWreckModel, createWreckMaterials, type WreckMaterials, type WreckModel } from "./aircraft/wreckModel.ts";
 import type { CameraPose } from "./camera.ts";
+import { piecesOf, type FailureFrame } from "./failure.ts";
 import { floatingOrigin, toRender, type Quat, type V3 } from "./pose.ts";
-import { createGfx, type DepthMode, type FrameStats, type Gfx, type GfxInfo, type ToneCurve } from "./renderer.ts";
+import { OVER_LAYER, createGfx, type Between, type DepthMode, type FrameStats, type Gfx, type GfxInfo, type ToneCurve } from "./renderer.ts";
 import { skyIrradiance, sunlight } from "./world/atmosphere.ts";
+import { createBillows, type Billows } from "./world/billows.ts";
+import { createBuildings, updateSite, type Buildings, type SiteUniforms } from "./world/buildings.ts";
 import { SHADOW_MASK_SIZE, createGround, type Ground, type GroundShadow } from "./world/ground.ts";
 import { runwayBoxes } from "./world/layout.ts";
+import { createMachCone, type ConeFrame, type MachCone } from "./world/machCone.ts";
+import { MAX_SITE_BOXES } from "./world/site.ts";
 import { createSky, type Sky } from "./world/sky.ts";
-import { createTrails, type Puff, type TrailPoint, type Trails } from "./world/trails.ts";
+import { createTrails, dustBillows, type Puff, type TrailPoint, type Trails } from "./world/trails.ts";
+import { createWisps, type Wisps } from "./world/wisps.ts";
 
 const DEG = Math.PI / 180;
 
@@ -55,6 +63,9 @@ export const SCENE_COLOURS = {
   desert: "#B9AB93",
   scrub: "#7D7A5C",
   rock: "#8C7B6B",
+  smoke: "#2A2826",
+  concrete: "#9C9A94",
+  sheetMetal: "#A9ADB0",
 } as const;
 
 /** Sun elevation above the horizon, rad (brief 008: "unos 30°"). */
@@ -84,6 +95,10 @@ export interface SceneFrame {
   readonly modelLayer: boolean;
   /** What the flight has left in the air, at a time of the flight: dust and contrail (drawing driven by the model) */
   readonly effects?: { readonly time_s: number; readonly dust: readonly Puff[]; readonly contrail: readonly TrailPoint[] };
+  /** The Mach cone of the forces layer; none at Mach 1 or below */
+  readonly cone?: ConeFrame | null;
+  /** The held picture after a failure (drawing): the pieces, what they raise and the mark they leave */
+  readonly failure?: FailureFrame;
 }
 
 export interface StageOptions {
@@ -96,6 +111,8 @@ export interface StageOptions {
   readonly probes?: boolean;
   /** Switches the ground's procedural detail off (risk test: the same view at two places must be the same picture). */
   readonly plain?: boolean;
+  /** Leaves the wisps of the cruising height out (to compare). */
+  readonly clear?: boolean;
 }
 
 export interface Stage {
@@ -128,14 +145,34 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
   scene.add(sky.background);
 
   const runways = runwayBoxes(scenario);
-  const ground: Ground = createGround(runways, SCENE_COLOURS, sun, { plain: options.plain === true });
+  const site: SiteUniforms = {
+    uBoxCentre: { value: Array.from({ length: MAX_SITE_BOXES }, () => new Vector3()) },
+    uBoxHalf: { value: Array.from({ length: MAX_SITE_BOXES }, () => new Vector3(1, 1, 1)) },
+    uBoxCount: { value: 0 },
+    uSite: { value: new Vector4() },
+  };
+  const wisps: Wisps | null = options.plain !== true && options.clear !== true ? createWisps(sun) : null;
+  const ground: Ground = createGround(runways, SCENE_COLOURS, sun, { plain: options.plain === true, site });
   scene.add(ground.object);
+  const buildings: Buildings | null = options.plain ? null : createBuildings(runways, SCENE_COLOURS, sun, site);
+  if (buildings) scene.add(buildings.object);
 
   const trails: Trails = createTrails();
-  scene.add(trails.dust, trails.contrail);
+  scene.add(trails.contrail);
   const skyE = skyIrradiance(0, sun);
   const desertColour = new Color(SCENE_COLOURS.desert);
   const desert: V3 = [desertColour.r, desertColour.g, desertColour.b];
+  const smokeColour = new Color(SCENE_COLOURS.smoke);
+  const billows: Billows = createBillows(sun, SUN_ELEVATION, skyE, desert, [smokeColour.r, smokeColour.g, smokeColour.b]);
+  scene.add(billows.object);
+  const cone: MachCone = createMachCone();
+  scene.add(cone.object);
+  // What can be seen through is drawn after the wisps, so that it is in front of those behind it.
+  for (const o of [trails.contrail, billows.object, cone.object]) o.layers.set(OVER_LAYER);
+  if (wisps) {
+    wisps.overlay.layers.set(OVER_LAYER);
+    scene.add(wisps.overlay);
+  }
   const bufferSize = new Vector2();
 
   // The sun: the scene's one light. It follows the aircraft, and its shadow map covers the aircraft only (the aircraft's shadow on itself).
@@ -147,6 +184,7 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
   // Drawing, not physics: a part in the shadow of another keeps some of the sun. It stands for the light the lit parts next to it
   // throw back, which the scene does not compute; without it the metal in shadow mirrors the sky alone and reads as a blue patch.
   light.shadow.intensity = SELF_SHADOW;
+  light.layers.enable(OVER_LAYER);
   scene.add(light, light.target);
 
   // The aircraft's shadow on the ground: its outline seen from the sun, which the ground shader reads.
@@ -212,7 +250,10 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
   const materials: AircraftMaterials = createAircraftMaterials(paint, SCENE_COLOURS);
   const craft = new Group();
   scene.add(craft);
+  const wreckMaterials: WreckMaterials = createWreckMaterials(materials);
   let model: AircraftModel | null = null;
+  let wreck: WreckModel | null = null;
+  let compiled = false;
   let built: { wingId: string; area: number } | null = null;
 
   const lookAt = new Vector3();
@@ -221,12 +262,15 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
   const projected = new Vector3();
   let lastOrigin: V3 = [0, 0, 0];
   let aspect = 16 / 9;
+  const between: Between | null = wisps ? { run: (r, depth, reversed) => wisps.march(r, camera, depth, reversed) } : null;
 
   return {
     info: gfx.info,
     resize(width, height, pixelRatio) {
       gfx.resize(width, height, pixelRatio);
       aspect = width / Math.max(1, height);
+      renderer.getDrawingBufferSize(bufferSize);
+      wisps?.resize(bufferSize.x, bufferSize.y);
     },
     setAircraft(ac) {
       // The shape depends on the wing and on its size only: a change of engine or fuel builds nothing.
@@ -236,8 +280,16 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
         craft.remove(model.object);
         model.dispose();
       }
+      if (wreck) {
+        scene.remove(wreck.object);
+        wreck.dispose();
+      }
       model = buildAircraftModel(ac, materials);
+      const l = model.layout;
+      materials.bodyMirror.value.set(l.axisHeight_m, l.diameter_m / 2, l.nozzleExit[0], l.noseTip[0]);
       craft.add(model.object);
+      wreck = buildWreckModel(piecesOf(ac), materials, wreckMaterials);
+      scene.add(wreck.object);
     },
     layout: () => model?.layout ?? null,
     draw(frame) {
@@ -254,12 +306,19 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
 
       let shadow: GroundShadow | null = null;
       if (model) {
-        model.setGear(frame.gear);
         model.setCrew(frame.crew);
-        model.setModelLayer(frame.modelLayer);
+        model.setModelLayer(frame.modelLayer && !frame.failure);
         const lay = model.layout;
-        centre.set(lay.centre[0], lay.centre[1], lay.centre[2]).applyQuaternion(attitude).add(craft.position);
-        const radius = lay.radius_m * 1.15;
+        const fail = frame.failure ?? null;
+        craft.visible = !fail || fail.hull !== null;
+        // The legs are in pieces after a hard landing, and not after a wing has failed: they are where they were.
+        model.setLost({ wing: fail?.hull?.wing === false, gear: fail?.kind === "hard-landing" });
+        model.setGear(frame.gear);
+        if (fail && wreck) wreck.show(fail.pieces, fail.scraps, fail.kind === "ground-crash" ? "burnt" : "torn", origin);
+        else wreck?.hide();
+        if (fail) centre.set(fail.centre[0] - origin[0], fail.centre[1] - origin[1], fail.centre[2] - origin[2]);
+        else centre.set(lay.centre[0], lay.centre[1], lay.centre[2]).applyQuaternion(attitude).add(craft.position);
+        const radius = fail ? fail.radius_m : lay.radius_m * 1.15;
         // The sun's light, with the colour the air leaves it at this height.
         const e = sunlight(frame.aircraft.position[1], SUN_ELEVATION);
         const peak = Math.max(e[0], e[1], e[2]);
@@ -307,9 +366,15 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
         shadow = { mask: mask.texture, centre: [centre.x, centre.y, centre.z], right: [maskRight.x, maskRight.y, maskRight.z], up: [maskUp.x, maskUp.y, maskUp.z], radius_m: reach };
       }
 
-      ground.update(origin, eye, shadow);
-      renderer.getDrawingBufferSize(bufferSize);
-      trails.update(frame.effects?.dust ?? [], frame.effects?.contrail ?? [], frame.effects?.time_s ?? 0, origin, eye, bufferSize.y, frame.camera.fovDeg, SUN_ELEVATION, skyE, desert);
+      if (buildings) {
+        updateSite(site, runways, origin);
+        buildings.update(origin, eye);
+      }
+      ground.update(origin, eye, shadow, frame.failure?.scar ?? null);
+      billows.update(frame.failure ? frame.failure.billows : dustBillows(frame.effects?.dust ?? [], frame.effects?.time_s ?? 0), origin, eye);
+      cone.update(frame.cone ?? null, origin, eye, (light.intensity + skyE[1]) / Math.PI);
+      wisps?.update(origin, eye);
+      trails.update(frame.effects?.contrail ?? [], frame.effects?.time_s ?? 0, origin, eye, SUN_ELEVATION, skyE);
       scene.environment = sky.update(frame.camera.position, frame.aircraft.position[1]);
 
       camera.fov = frame.camera.fovDeg;
@@ -319,7 +384,16 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
       camera.up.set(0, 1, 0);
       camera.lookAt(lookAt);
       camera.updateProjectionMatrix();
-      gfx.draw(scene, camera);
+      if (!compiled && model) {
+        compiled = true;
+        // Everything that may be drawn later, hidden or not: a program built in the middle of a flight stops the picture. The wisps are
+        // also drawn once, at nothing (they are not seen from this height): the driver finishes its work on a program the first time it
+        // draws with it. The next frame hides them again.
+        if (wisps) wisps.overlay.visible = true;
+        gfx.compile(scene, camera);
+        wisps?.compile(renderer, camera);
+      }
+      gfx.draw(scene, camera, between);
     },
     project(world) {
       const r = toRender(world, lastOrigin);
@@ -331,9 +405,15 @@ export function createStage(canvas: HTMLCanvasElement, scenario: Scenario, optio
     stats: () => gfx.stats(),
     dispose() {
       if (model) model.dispose();
+      wreck?.dispose();
+      wreckMaterials.dispose();
+      billows.dispose();
+      cone.dispose();
       disposeAircraftMaterials(materials);
       paint.dispose();
       ground.dispose();
+      wisps?.dispose();
+      buildings?.dispose();
       trails.dispose();
       sky.dispose();
       mask.dispose();

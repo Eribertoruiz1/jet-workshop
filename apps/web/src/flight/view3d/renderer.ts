@@ -45,6 +45,15 @@ import {
   type Camera,
 } from "three";
 
+/** Layer of what is drawn after the solid scene and the wisps: what can be seen through, and the wisps' own overlay. */
+export const OVER_LAYER = 2;
+
+/** What is done between the solid scene and what is drawn over it. */
+export interface Between {
+  /** The depth of the solid scene, resolved, and whether its range is reversed */
+  run(renderer: WebGLRenderer, depth: DepthTexture, reversed: boolean): void;
+}
+
 export type DepthMode = "reversed" | "standard";
 /** Contrast and saturation on top of AgX: the curve alone is flat. Set by eye, starting from what Blender calls the "Punchy" look of AgX. */
 // UNVERIFIED: the two figures of Blender's look were written from memory; here they are only a starting point.
@@ -90,8 +99,10 @@ export interface Gfx {
   exposure: number;
   /** Size of the drawing in CSS pixels and the device pixel ratio. */
   resize(width: number, height: number, pixelRatio: number): void;
-  /** Draws one frame of a scene to the canvas. */
-  draw(scene: Scene, camera: Camera): void;
+  /** Draws one frame of a scene to the canvas. With something between, the solid scene first, then that, then the layer drawn over it. */
+  draw(scene: Scene, camera: Camera, between?: Between | null): void;
+  /** Makes the programs of everything in a scene, drawn or not, so that what appears later does not stop the picture. */
+  compile(scene: Scene, camera: Camera): void;
   /** Counters of the last frame and of what is alive on the GPU. */
   stats(): FrameStats;
   dispose(): void;
@@ -180,7 +191,8 @@ export function createGfx(canvas: HTMLCanvasElement, options: GfxOptions = {}): 
     depthBuffer: true,
     stencilBuffer: false,
     depthTexture: new DepthTexture(4, 4, depth === "reversed" ? FloatType : UnsignedIntType),
-    resolveDepthBuffer: false,
+    // The depth is read by the wisps, which are laid over the solid scene.
+    resolveDepthBuffer: true,
   });
 
   const outputMaterial = new ShaderMaterial({
@@ -221,19 +233,44 @@ export function createGfx(canvas: HTMLCanvasElement, options: GfxOptions = {}): 
       renderer.getDrawingBufferSize(size);
       target.setSize(size.x, size.y);
     },
-    draw(scene, camera) {
+    draw(scene, camera, between = null) {
       renderer.info.reset();
       renderer.toneMapping = NoToneMapping;
       renderer.setRenderTarget(target);
       // Reversed depth clears to 0 (the far plane); three sets the clear value from the state.
       renderer.clear(true, true, false);
-      renderer.render(scene, camera);
+      camera.layers.set(0);
+      if (!between) {
+        camera.layers.enable(OVER_LAYER);
+        renderer.render(scene, camera);
+      } else {
+        renderer.render(scene, camera);
+        between.run(renderer, target.depthTexture!, depth === "reversed");
+        // The layer over it, on the same colours and the same depth. The shadows are those just drawn.
+        camera.layers.set(OVER_LAYER);
+        const shadows = renderer.shadowMap.autoUpdate;
+        renderer.autoClear = false;
+        renderer.shadowMap.autoUpdate = false;
+        try {
+          renderer.setRenderTarget(target);
+          renderer.render(scene, camera);
+        } finally {
+          renderer.autoClear = true;
+          renderer.shadowMap.autoUpdate = shadows;
+        }
+      }
       renderer.setRenderTarget(null);
       renderer.toneMapping = tone;
       renderer.toneMappingExposure = gfx.exposure;
       renderer.render(outputScene, outputCamera);
       const r = renderer.info;
       last = { calls: r.render.calls, triangles: r.render.triangles, geometries: r.memory.geometries, textures: r.memory.textures, programs: r.programs?.length ?? 0 };
+    },
+    compile(scene, camera) {
+      renderer.toneMapping = NoToneMapping;
+      renderer.setRenderTarget(target);
+      renderer.compile(scene, camera);
+      renderer.setRenderTarget(null);
     },
     stats: () => last,
     dispose() {
