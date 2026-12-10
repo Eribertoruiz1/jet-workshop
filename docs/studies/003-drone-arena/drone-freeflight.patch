@@ -1,0 +1,1845 @@
+diff --git a/apps/web/drone.html b/apps/web/drone.html
+new file mode 100644
+index 0000000..f509d3c
+--- /dev/null
++++ b/apps/web/drone.html
+@@ -0,0 +1,26 @@
++<!doctype html>
++<html lang="en">
++  <head>
++    <meta charset="UTF-8" />
++    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
++    <meta name="description" content="Spike: a small drone in free flight, six degrees of freedom. Prueba de riesgo: un dron pequeño en vuelo libre." />
++    <title>Drone free flight · spike</title>
++    <link rel="icon" href="data:," />
++    <style>
++      html, body { margin: 0; height: 100%; background: #c9d4dd; color: #15181c; font: 14px/1.35 system-ui, sans-serif; overflow: hidden; }
++      canvas { display: block; width: 100vw; height: 100vh; }
++      #hud { position: fixed; left: 16px; top: 12px; font-variant-numeric: tabular-nums; white-space: pre; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
++      #note { position: fixed; left: 16px; bottom: 12px; max-width: 70ch; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
++    </style>
++  </head>
++  <body>
++    <canvas id="scene" aria-label="A box-shaped drone flying over a flat test field. Un dron con forma de caja sobre un campo de pruebas llano."></canvas>
++    <div id="hud" role="status"></div>
++    <div id="note">
++      Spike, not a product. Every figure is computed by the model and is <b>estimated</b>: nothing here was compared with a measured flight.
++      Prueba de riesgo, no producto: toda cifra la calcula el modelo y es <b>estimada</b>.<br />
++      W S climb · A D yaw · arrows tilt · R reset · P pause · gamepad: left stick climb and yaw, right stick tilt
++    </div>
++    <script type="module" src="/src/drone/main.ts"></script>
++  </body>
++</html>
+diff --git a/apps/web/scripts/drone-capture.mjs b/apps/web/scripts/drone-capture.mjs
+new file mode 100644
+index 0000000..fea6f51
+--- /dev/null
++++ b/apps/web/scripts/drone-capture.mjs
+@@ -0,0 +1,74 @@
++// Spike of study 002: opens the drone page in a headless browser, flies it with the keyboard
++// and saves two pictures. Usage, after `pnpm --filter @jet-workshop/web build`:
++//   node apps/web/scripts/drone-capture.mjs <output folder> [path to a Chrome or Chromium binary]
++// The page is served by `vite preview`. WebGL is drawn in software (SwiftShader), so the frame
++// rate it reports says nothing about a real GPU.
++import { spawn } from "node:child_process";
++import { mkdirSync, writeFileSync } from "node:fs";
++import { dirname, join, resolve } from "node:path";
++import { fileURLToPath } from "node:url";
++import { chromium } from "playwright";
++
++const here = dirname(fileURLToPath(import.meta.url));
++const out = resolve(process.argv[2] ?? ".cache/drone-spike");
++const executablePath = process.argv[3];
++mkdirSync(out, { recursive: true });
++
++const port = 4179;
++const server = spawn("node", [join(here, "../node_modules/vite/bin/vite.js"), "preview", "--port", String(port), "--strictPort"], { cwd: join(here, ".."), stdio: "ignore" });
++const stop = () => server.kill();
++process.on("exit", stop);
++
++async function waitForServer(url) {
++  for (let i = 0; i < 100; i++) {
++    try {
++      const r = await fetch(url);
++      if (r.ok) return;
++    } catch {
++      // not up yet
++    }
++    await new Promise((r) => setTimeout(r, 100));
++  }
++  throw new Error("the preview server did not start");
++}
++
++const url = `http://localhost:${port}/drone.html`;
++await waitForServer(url);
++const browser = await chromium.launch({
++  ...(executablePath ? { executablePath } : {}),
++  args: ["--use-gl=angle", "--use-angle=swiftshader-webgl", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
++});
++const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
++const consoleMessages = [];
++page.on("console", (m) => consoleMessages.push(`${m.type()}: ${m.text()}`));
++page.on("pageerror", (e) => consoleMessages.push(`pageerror: ${e.message}`));
++await page.goto(url);
++await page.waitForSelector('canvas[data-scene="ready"]', { timeout: 30000 });
++const info = await page.evaluate(() => {
++  const gl = document.createElement("canvas").getContext("webgl2");
++  const ext = gl?.getExtension("WEBGL_debug_renderer_info");
++  return { webgl2: Boolean(gl), renderer: gl && ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : null };
++});
++const read = () => page.evaluate(() => ({ steps: Number(document.querySelector("canvas").dataset.steps), hud: document.getElementById("hud").textContent }));
++
++await page.screenshot({ path: join(out, "drone-spike-ground.png") });
++const t0 = Date.now();
++const before = await read();
++await page.keyboard.down("w");
++await page.waitForTimeout(2500);
++await page.keyboard.up("w");
++await page.keyboard.down("ArrowUp");
++await page.keyboard.down("d");
++await page.waitForTimeout(2500);
++const during = await read();
++await page.screenshot({ path: join(out, "drone-spike-flying.png") });
++await page.keyboard.up("ArrowUp");
++await page.keyboard.up("d");
++await page.waitForTimeout(1500);
++const after = await read();
++const wall_s = (Date.now() - t0) / 1000;
++const report = { url, ...info, wall_s, stepsBefore: before.steps, stepsAfter: after.steps, modelSeconds: (after.steps - before.steps) / 120, hudFlying: during.hud, hudAfter: after.hud, console: consoleMessages };
++writeFileSync(join(out, "drone-spike-report.json"), JSON.stringify(report, null, 2));
++console.log(JSON.stringify(report, null, 2));
++await browser.close();
++stop();
+diff --git a/apps/web/src/drone/loop.ts b/apps/web/src/drone/loop.ts
+new file mode 100644
+index 0000000..5daab38
+--- /dev/null
++++ b/apps/web/src/drone/loop.ts
+@@ -0,0 +1,86 @@
++/**
++ * The loop of the drone spike page, without the GPU: fixed steps of the model, an accumulator
++ * for the real time of each frame, and a straight blend of the last two states for the
++ * picture. The same structure as the flight page (src/flight/Flight.tsx), so the physics does
++ * not depend on the frame rate.
++ *
++ * The floor is page logic, not physics: the model has no ground. A gentle, upright contact
++ * leaves the drone standing; anything else ends the flight.
++ */
++
++import { DT, assistedCommand, nextHeading, restState, rotate, step, type Drone, type DroneState, type Quat, type Sticks, type V3 } from "@jet-workshop/physics/drone";
++
++/** Longest real time integrated in one frame, s; a longer frame runs the flight slower instead of jumping. */
++export const MAX_FRAME_S = 0.1;
++/** Contact speed the page takes as a landing, m/s, and the tilt it takes as upright. Page rules, declared. */
++export const LANDING = { speed_m_s: 3, upright: 0.9 } as const;
++
++export interface Sim {
++  readonly prev: DroneState;
++  readonly cur: DroneState;
++  /** Heading the assisted mode holds, rad */
++  readonly heading: number;
++  /** Real time not yet integrated, s */
++  readonly acc: number;
++  readonly steps: number;
++  readonly crashed: boolean;
++}
++
++export function startSim(): Sim {
++  const s = restState([0, 0, 0]);
++  return { prev: s, cur: s, heading: 0, acc: 0, steps: 0, crashed: false };
++}
++
++/** The heading (rad, about +Y) of an attitude: where the nose points on the ground plane. */
++function headingOf(q: Quat): number {
++  const f = rotate(q, [1, 0, 0]);
++  return Math.atan2(-f[2], f[0]);
++}
++
++/** Applies the floor to a state the model has just produced. */
++export function floor(s: DroneState): { state: DroneState; crashed: boolean } {
++  if (s.position[1] > 0) return { state: s, crashed: false };
++  const speed = Math.hypot(s.velocity[0], s.velocity[1], s.velocity[2]);
++  const upright = rotate(s.attitude, [0, 1, 0])[1];
++  const h = headingOf(s.attitude);
++  const level: Quat = [0, Math.sin(h / 2), 0, Math.cos(h / 2)];
++  const standing: DroneState = { ...s, position: [s.position[0], 0, s.position[2]], velocity: [0, 0, 0], attitude: level, bodyRates: [0, 0, 0] };
++  return { state: standing, crashed: speed > LANDING.speed_m_s || upright < LANDING.upright };
++}
++
++/** Advances the simulation by the real time of one frame. Pure. */
++export function advance(sim: Sim, frame_s: number, sticks: Sticks, drone: Drone): Sim {
++  if (sim.crashed) return sim;
++  let { prev, cur, heading, steps } = sim;
++  let acc = sim.acc + Math.min(MAX_FRAME_S, Math.max(0, frame_s));
++  let crashed = false;
++  while (acc >= DT && !crashed) {
++    heading = nextHeading(heading, sticks, DT);
++    const next = floor(step(cur, assistedCommand(cur, drone, heading, sticks), drone, DT));
++    prev = cur;
++    cur = next.state;
++    crashed = next.crashed;
++    acc -= DT;
++    steps++;
++  }
++  return { prev, cur, heading, acc, steps, crashed };
++}
++
++export interface Drawn {
++  readonly position: V3;
++  readonly attitude: Quat;
++}
++
++/** The pose drawn between two steps: a straight blend of the last two states, and nothing else. */
++export function drawn(sim: Sim): Drawn {
++  const k = Math.min(1, Math.max(0, sim.acc / DT));
++  const a = sim.prev;
++  const b = sim.cur;
++  const p: V3 = [a.position[0] + (b.position[0] - a.position[0]) * k, a.position[1] + (b.position[1] - a.position[1]) * k, a.position[2] + (b.position[2] - a.position[2]) * k];
++  // The two quaternions of one rotation differ by a sign: blend along the short way.
++  const d = a.attitude[0] * b.attitude[0] + a.attitude[1] * b.attitude[1] + a.attitude[2] * b.attitude[2] + a.attitude[3] * b.attitude[3];
++  const sgn = d < 0 ? -1 : 1;
++  const q = [0, 1, 2, 3].map((i) => (a.attitude[i] as number) + (sgn * (b.attitude[i] as number) - (a.attitude[i] as number)) * k);
++  const n = Math.hypot(q[0] as number, q[1] as number, q[2] as number, q[3] as number);
++  return { position: p, attitude: [(q[0] as number) / n, (q[1] as number) / n, (q[2] as number) / n, (q[3] as number) / n] };
++}
+diff --git a/apps/web/src/drone/main.ts b/apps/web/src/drone/main.ts
+new file mode 100644
+index 0000000..6febfa2
+--- /dev/null
++++ b/apps/web/src/drone/main.ts
+@@ -0,0 +1,154 @@
++/**
++ * Spike page of study 002: a box flying with the six-degree-of-freedom loop. The only file of
++ * the spike that touches the GPU. The scene axes are the model's axes (+X forward, +Y up,
++ * +Z right), so the pose is copied, not converted.
++ */
++
++import { SPIKE_DESIGN, figures, inMeasuredRange, makeDrone, observe, type Sticks } from "@jet-workshop/physics/drone";
++import { SEA_LEVEL_DENSITY } from "@jet-workshop/physics/flight";
++import {
++  AmbientLight,
++  BoxGeometry,
++  Color,
++  CylinderGeometry,
++  DirectionalLight,
++  GridHelper,
++  Group,
++  Mesh,
++  MeshStandardMaterial,
++  PerspectiveCamera,
++  PlaneGeometry,
++  Scene,
++  Vector3,
++  WebGLRenderer,
++} from "three";
++import { advance, drawn, startSim, type Sim } from "./loop.ts";
++
++const canvas = document.getElementById("scene") as HTMLCanvasElement;
++const hud = document.getElementById("hud") as HTMLDivElement;
++const drone = makeDrone(SPIKE_DESIGN);
++const workshop = figures(drone, SEA_LEVEL_DENSITY);
++
++const renderer = new WebGLRenderer({ canvas, antialias: true });
++renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
++const scene = new Scene();
++scene.background = new Color(0xc9d4dd);
++const camera = new PerspectiveCamera(60, 1, 0.05, 2000);
++scene.add(new AmbientLight(0xffffff, 1.1));
++const sun = new DirectionalLight(0xffffff, 2.2);
++sun.position.set(-40, 80, -30);
++scene.add(sun);
++
++// A flat field, 400 m on a side, with a 10 m grid and a ring of posts for scale. All drawing.
++const ground = new Mesh(new PlaneGeometry(400, 400), new MeshStandardMaterial({ color: 0xb9ab93, roughness: 1 }));
++ground.rotation.x = -Math.PI / 2;
++ground.position.y = -0.01;
++scene.add(ground, new GridHelper(400, 40, 0x56585b, 0x8c7b6b));
++const post = new BoxGeometry(1, 10, 1);
++const postMaterial = new MeshStandardMaterial({ color: 0x56585b, roughness: 0.9 });
++for (let i = 0; i < 12; i++) {
++  const m = new Mesh(post, postMaterial);
++  m.position.set(60 * Math.cos((i * Math.PI) / 6), 5, 60 * Math.sin((i * Math.PI) / 6));
++  scene.add(m);
++}
++
++// The drone: a box, four arms' worth of rotor disks at the model's rotor positions, and an orange nose.
++const body = new Group();
++const arm = SPIKE_DESIGN.armLength_m;
++body.add(new Mesh(new BoxGeometry(0.6 * arm, 0.25 * arm, 0.6 * arm), new MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.6 })));
++const nose = new Mesh(new BoxGeometry(0.25 * arm, 0.1 * arm, 0.2 * arm), new MeshStandardMaterial({ color: 0xff4f00, roughness: 0.6 }));
++nose.position.set(0.4 * arm, 0, 0);
++body.add(nose);
++const disk = new CylinderGeometry(SPIKE_DESIGN.propeller.diameter_m / 2, SPIKE_DESIGN.propeller.diameter_m / 2, 0.004, 24);
++const diskMaterial = new MeshStandardMaterial({ color: 0xf2f4f5, roughness: 0.4, transparent: true, opacity: 0.55 });
++for (const r of drone.rotors) {
++  const m = new Mesh(disk, diskMaterial);
++  m.position.set(r.position[0], 0.02, r.position[2]);
++  body.add(m);
++}
++// The landing skids put the body's centre this far above the ground. Drawing.
++const STANCE_M = 0.03;
++scene.add(body);
++
++const keys = new Set<string>();
++let paused = false;
++let sim: Sim = startSim();
++window.addEventListener("keydown", (e) => {
++  if (e.key === "r" || e.key === "R") sim = startSim();
++  else if (e.key === "p" || e.key === "P") paused = !paused;
++  else keys.add(e.key);
++  if (e.key.startsWith("Arrow") || e.key === " ") e.preventDefault();
++});
++window.addEventListener("keyup", (e) => keys.delete(e.key));
++window.addEventListener("blur", () => keys.clear());
++
++const DEADZONE = 0.12;
++const dead = (x: number): number => (Math.abs(x) < DEADZONE ? 0 : x);
++
++/** Keyboard first; a connected gamepad with the standard mapping adds its sticks. */
++function sticks(): Sticks {
++  const key = (plus: string[], minus: string[]): number => (plus.some((k) => keys.has(k)) ? 1 : 0) - (minus.some((k) => keys.has(k)) ? 1 : 0);
++  let climb = key(["w", "W"], ["s", "S"]);
++  let yaw = key(["d", "D"], ["a", "A"]);
++  let forward = key(["ArrowUp"], ["ArrowDown"]);
++  let right = key(["ArrowRight"], ["ArrowLeft"]);
++  const pad = navigator.getGamepads?.().find((g) => g && g.mapping === "standard");
++  if (pad) {
++    yaw += dead(pad.axes[0] ?? 0);
++    climb -= dead(pad.axes[1] ?? 0);
++    right += dead(pad.axes[2] ?? 0);
++    forward -= dead(pad.axes[3] ?? 0);
++  }
++  return { climb, yaw, forward, right };
++}
++
++function resize(): void {
++  const w = window.innerWidth;
++  const h = window.innerHeight;
++  renderer.setSize(w, h, false);
++  camera.aspect = w / h;
++  camera.updateProjectionMatrix();
++}
++window.addEventListener("resize", resize);
++resize();
++
++const eye = new Vector3(-3, 1.5, 0);
++const target = new Vector3();
++let last: number | null = null;
++
++function frame(now: number): void {
++  const dt = last === null ? 0 : (now - last) / 1000;
++  last = now;
++  if (!paused) sim = advance(sim, dt, sticks(), drone);
++  const pose = drawn(sim);
++  body.position.set(pose.position[0], pose.position[1] + STANCE_M, pose.position[2]);
++  body.quaternion.set(pose.attitude[0], pose.attitude[1], pose.attitude[2], pose.attitude[3]);
++
++  // Chase camera: behind the heading the pilot holds, a little above, easing towards its place.
++  const back = 2.2;
++  const want = new Vector3(pose.position[0] - back * Math.cos(sim.heading), pose.position[1] + 0.9, pose.position[2] + back * Math.sin(sim.heading));
++  eye.lerp(want, 1 - Math.exp(-dt * 6));
++  target.set(pose.position[0], pose.position[1] + 0.1, pose.position[2]);
++  camera.position.copy(eye);
++  camera.lookAt(target);
++  renderer.render(scene, camera);
++
++  const o = observe(sim.cur, drone);
++  const rpm = Math.max(...sim.cur.rotorSpeeds) * 60;
++  const measured = inMeasuredRange(SPIKE_DESIGN.propeller, rpm / 60);
++  hud.textContent = [
++    `speed     ${(o.speed_m_s * 3.6).toFixed(0).padStart(5)} km/h`,
++    `height    ${o.height_m.toFixed(1).padStart(5)} m`,
++    `battery   ${(o.batteryFraction * 100).toFixed(0).padStart(5)} %`,
++    `power     ${o.power_W.toFixed(0).padStart(5)} W`,
++    `thrust    ${(o.totalThrust_N / o.weight_N).toFixed(2).padStart(5)} x weight`,
++    `rotor     ${rpm.toFixed(0).padStart(5)} rpm (${measured ? "inside" : "outside"} the propeller's measured run)`,
++    ``,
++    `design    ${(workshop.mass_kg * 1000).toFixed(0)} g · hover ${(workshop.hoverEndurance_s / 60).toFixed(1)} min · thrust ${workshop.thrustToWeight.toFixed(2)} x weight · all estimated`,
++    sim.crashed ? `CRASH: press R` : paused ? `paused` : ``,
++  ].join("\n");
++  canvas.dataset.scene = "ready";
++  canvas.dataset.steps = String(sim.steps);
++  requestAnimationFrame(frame);
++}
++requestAnimationFrame(frame);
+diff --git a/apps/web/test/drone/loop.test.ts b/apps/web/test/drone/loop.test.ts
+new file mode 100644
+index 0000000..40a8fb3
+--- /dev/null
++++ b/apps/web/test/drone/loop.test.ts
+@@ -0,0 +1,82 @@
++/**
++ * The loop of the drone spike page (src/drone/loop.ts), in Node: the same flight whatever the
++ * frame rate, the floor, and the blend that is drawn.
++ */
++
++import { describe, expect, it } from "vitest";
++import { DT, SPIKE_DESIGN, makeDrone, type Sticks } from "@jet-workshop/physics/drone";
++import { MAX_FRAME_S, advance, drawn, floor, startSim, type Sim } from "../../src/drone/loop.ts";
++
++const drone = makeDrone(SPIKE_DESIGN);
++
++/** A scripted flight: climb, fly forward while turning, then hold. The changes do not fall on a frame boundary. */
++function script(t: number): Sticks {
++  if (t < 2.013) return { climb: 1, yaw: 0, forward: 0, right: 0 };
++  if (t < 6.071) return { climb: 0.2, yaw: 0.4, forward: 1, right: 0.3 };
++  return { climb: 0, yaw: 0, forward: 0, right: 0 };
++}
++
++/** Flies the script for `seconds` of model time at a frame rate. Each frame reads the sticks at the time the model has reached, as the page does. */
++function fly(framesPerSecond: number, seconds: number): Sim {
++  let sim = startSim();
++  const frame = 1 / framesPerSecond;
++  const steps = Math.round(seconds / DT);
++  while (sim.steps < steps) sim = advance(sim, frame, script(sim.steps * DT), drone);
++  return sim;
++}
++
++describe("the loop of the drone page", () => {
++  it("flies the same flight whatever the frame rate", () => {
++    // At 144 and 240 frames per second a frame never holds more than one step, so the sticks are
++    // read at every step: the two flights are the same, bit for bit.
++    const a = fly(144, 8).cur;
++    const b = fly(240, 8).cur;
++    expect(b.position).toEqual(a.position);
++    expect(b.attitude).toEqual(a.attitude);
++    // At 30 frames per second the sticks are held for the four steps of a frame: the same physics,
++    // a pilot who reacts up to 1/30 s later. The flights end within half a metre.
++    const slow = fly(30, 8).cur.position;
++    const gap = Math.hypot(slow[0] - a.position[0], slow[1] - a.position[1], slow[2] - a.position[2]);
++    console.log("loop: end of an 8 s flight at 30 against 144 frames per second, apart by m", gap, "at", a.position);
++    expect(gap).toBeLessThan(0.5);
++    expect(a.position[1]).toBeGreaterThan(5);
++    expect(Math.hypot(a.position[0], a.position[2])).toBeGreaterThan(10);
++  });
++
++  it("stands on the floor until the rotors lift it, and a long frame does not make it jump", () => {
++    let sim = startSim();
++    for (let i = 0; i < 120; i++) sim = advance(sim, 1 / 60, { climb: 0, yaw: 0, forward: 0, right: 0 }, drone);
++    // Hover thrust with the climb stick centred: it neither sinks through the floor nor leaves it by more than a hair.
++    expect(sim.cur.position[1]).toBeGreaterThanOrEqual(0);
++    expect(sim.cur.position[1]).toBeLessThan(0.05);
++    expect(sim.crashed).toBe(false);
++    const before = sim.steps;
++    sim = advance(sim, 5, { climb: 1, yaw: 0, forward: 0, right: 0 }, drone);
++    expect(sim.steps - before).toBeLessThanOrEqual(Math.ceil(MAX_FRAME_S / DT));
++  });
++
++  it("ends the flight on a hard or tilted contact, and not on a gentle one", () => {
++    const base = startSim().cur;
++    const gentle = floor({ ...base, position: [0, -0.001, 0], velocity: [0.5, -1, 0] });
++    const hard = floor({ ...base, position: [0, -0.001, 0], velocity: [0, -8, 0] });
++    const onItsSide = floor({ ...base, position: [0, -0.001, 0], velocity: [0, -1, 0], attitude: [Math.sin(Math.PI / 4), 0, 0, Math.cos(Math.PI / 4)] });
++    expect(gentle.crashed).toBe(false);
++    expect(gentle.state.position[1]).toBe(0);
++    expect(gentle.state.velocity).toEqual([0, 0, 0]);
++    expect(hard.crashed).toBe(true);
++    expect(onItsSide.crashed).toBe(true);
++  });
++
++  it("draws a pose between the last two states, never ahead of the model", () => {
++    let sim = startSim();
++    for (let i = 0; i < 200; i++) sim = advance(sim, 1 / 90, script(sim.steps * DT), drone);
++    const d = drawn(sim);
++    for (let i = 0; i < 3; i++) {
++      const lo = Math.min(sim.prev.position[i as 0 | 1 | 2], sim.cur.position[i as 0 | 1 | 2]);
++      const hi = Math.max(sim.prev.position[i as 0 | 1 | 2], sim.cur.position[i as 0 | 1 | 2]);
++      expect(d.position[i as 0 | 1 | 2]).toBeGreaterThanOrEqual(lo - 1e-12);
++      expect(d.position[i as 0 | 1 | 2]).toBeLessThanOrEqual(hi + 1e-12);
++    }
++    expect(Math.abs(Math.hypot(...d.attitude) - 1)).toBeLessThan(1e-12);
++  });
++});
+diff --git a/apps/web/vite.config.ts b/apps/web/vite.config.ts
+index edfba34..d4e00bf 100644
+--- a/apps/web/vite.config.ts
++++ b/apps/web/vite.config.ts
+@@ -10,5 +10,6 @@ export default defineConfig({
+   input: {
+     main: "index.html",
+     flight: "flight.html",
++    drone: "drone.html",
+   },
+ });
+diff --git a/packages/physics/package.json b/packages/physics/package.json
+index 5922467..9d322cb 100644
+--- a/packages/physics/package.json
++++ b/packages/physics/package.json
+@@ -6,6 +6,7 @@
+   "exports": {
+     ".": "./src/index.ts",
+     "./flight": "./src/flight/index.ts",
+-    "./propulsion": "./src/propulsion/index.ts"
++    "./propulsion": "./src/propulsion/index.ts",
++    "./drone": "./src/drone/index.ts"
+   }
+ }
+diff --git a/packages/physics/src/drone/design.ts b/packages/physics/src/drone/design.ts
+new file mode 100644
+index 0000000..e63f022
+--- /dev/null
++++ b/packages/physics/src/drone/design.ts
+@@ -0,0 +1,200 @@
++/**
++ * From the parts the player would choose to the drone the model flies, and from the drone to
++ * the figures a game would show. Nothing here is a table of game statistics: every figure is
++ * computed from the parts (decision 0008, proposed).
++ *
++ * The drone is a quadrotor in X: four arms at 45 degrees, a rotor at the end of each, all
++ * thrust axes along the body's +Y.
++ */
++
++import type { Evidence } from "../propulsion/contract.ts";
++import { G0 } from "../flight/atmosphere.ts";
++import {
++  batteryMass_kg,
++  figureOfMerit,
++  inMeasuredRange,
++  maxSpeed,
++  motorAt,
++  speedForThrust,
++  thrust_N,
++  usableEnergy_J,
++  lipo,
++  SPIKE_MOTOR,
++  SPIKE_PROPELLER,
++  type Battery,
++  type Motor,
++  type Propeller,
++} from "./propulsion.ts";
++import type { V3 } from "./vec.ts";
++
++export interface DroneDesign {
++  /** Centre of the frame to each rotor axis, m */
++  readonly armLength_m: number;
++  /** Frame, flight controller, speed controllers, wiring and payload: everything that is not motor, propeller or battery, kg */
++  readonly frameMass_kg: number;
++  readonly motor: Motor;
++  readonly propeller: Propeller;
++  readonly battery: Battery;
++  /** Drag area Cd A of the whole drone, m^2, taken the same in every direction */
++  readonly dragArea_m2: number;
++  /** Power of the electronics that is not propulsion, W */
++  readonly avionicsPower_W: number;
++}
++
++/**
++ * The drone of the spike: a 5-inch quadrotor of about 165 g on a two-cell pack. Frame mass, drag
++ * area and electronics power are declared placeholders, `estimated`; the motor is a placeholder
++ * too (propulsion.ts). Only the propeller coefficients come from a measurement.
++ */
++// UNVERIFIED: frame mass, drag area and avionics power have no source; they set the scale of the spike, not a claim.
++export const SPIKE_DESIGN: DroneDesign = {
++  armLength_m: 0.11,
++  frameMass_kg: 0.06,
++  motor: SPIKE_MOTOR,
++  propeller: SPIKE_PROPELLER,
++  battery: lipo(2, 0.85),
++  dragArea_m2: 0.008,
++  avionicsPower_W: 1,
++};
++
++export interface Rotor {
++  /** Position of the rotor axis in body axes, m */
++  readonly position: V3;
++  /** +1 when its reaction torque on the body is about +Y, -1 when about -Y */
++  readonly spin: 1 | -1;
++}
++
++export interface Drone {
++  readonly design: DroneDesign;
++  readonly mass_kg: number;
++  /** Principal moments of inertia about the body axes X, Y, Z, kg m^2 */
++  readonly inertia: V3;
++  /** Front-right, back-right, back-left, front-left */
++  readonly rotors: readonly [Rotor, Rotor, Rotor, Rotor];
++  /** First-order time constant of a rotor's speed response, s */
++  readonly rotorTimeConstant_s: number;
++  /** Every derived figure is `estimated` until the model is compared with measurements of a whole drone. */
++  readonly evidence: Evidence;
++}
++
++/**
++ * Time a rotor takes to cover 63 % of a change of commanded speed, s. A property of motor,
++ * propeller and speed controller together; declared, of the order quoted for small multirotors.
++ */
++// UNVERIFIED: no source; of the order of tens of milliseconds for small outrunners.
++export const ROTOR_TIME_CONSTANT_S = 0.03;
++
++/** Edge of the central body used for its moment of inertia, as a multiple of the arm length; a drawing-level assumption. */
++// UNVERIFIED: the body is taken as a solid box 0.6 x 0.25 x 0.6 arm lengths.
++const BODY_BOX = [0.6, 0.25, 0.6] as const;
++
++export function makeDrone(design: DroneDesign): Drone {
++  const { armLength_m: arm, motor, propeller, battery } = design;
++  if (!(arm > 0) || !(design.frameMass_kg > 0) || !(design.dragArea_m2 >= 0)) throw new RangeError("arm length and frame mass must be positive");
++  const rotorMass = motor.mass_kg + propeller.mass_kg;
++  const bodyMass = design.frameMass_kg + batteryMass_kg(battery);
++  const mass = bodyMass + 4 * rotorMass;
++  const d = arm / Math.SQRT2;
++  // Rotors as point masses at (+-d, 0, +-d); the body as a solid box about its centre.
++  const [bx, by, bz] = [BODY_BOX[0] * arm, BODY_BOX[1] * arm, BODY_BOX[2] * arm];
++  const inertia: V3 = [
++    4 * rotorMass * d * d + (bodyMass * (by * by + bz * bz)) / 12,
++    4 * rotorMass * arm * arm + (bodyMass * (bx * bx + bz * bz)) / 12,
++    4 * rotorMass * d * d + (bodyMass * (bx * bx + by * by)) / 12,
++  ];
++  return {
++    design,
++    mass_kg: mass,
++    inertia,
++    rotors: [
++      { position: [d, 0, d], spin: 1 },
++      { position: [-d, 0, d], spin: -1 },
++      { position: [-d, 0, -d], spin: 1 },
++      { position: [d, 0, -d], spin: -1 },
++    ],
++    rotorTimeConstant_s: ROTOR_TIME_CONSTANT_S,
++    evidence: "estimated",
++  };
++}
++
++/** Rotor speed that carries the weight with the body level and still, rev/s. */
++export function hoverSpeed(drone: Drone, density_kg_m3: number): number {
++  return speedForThrust(drone.design.propeller, density_kg_m3, (drone.mass_kg * G0) / 4);
++}
++
++/** Electrical power the battery gives in a steady hover, W: four motors and the electronics. Speed controllers are taken as lossless. */
++export function hoverPower_W(drone: Drone, density_kg_m3: number): number {
++  const { motor, propeller, avionicsPower_W } = drone.design;
++  return 4 * motorAt(motor, propeller, density_kg_m3, hoverSpeed(drone, density_kg_m3)).power_W + avionicsPower_W;
++}
++
++/** Largest thrust of the four rotors together, N. */
++export function maxThrust_N(drone: Drone, density_kg_m3: number): number {
++  const { motor, propeller, battery } = drone.design;
++  return 4 * thrust_N(propeller, density_kg_m3, maxSpeed(motor, propeller, density_kg_m3, battery.voltage_V));
++}
++
++/** Speed at which the turn rate of `figures` is quoted, m/s. A convention of the readout. */
++export const TURN_REFERENCE_SPEED = 10;
++
++/** The figures a workshop would show for a design. All computed, all `estimated`. */
++export interface DroneFigures {
++  readonly mass_kg: number;
++  readonly hoverRpm: number;
++  /** True when the hover speed is inside the static run of the propeller */
++  readonly hoverInMeasuredRange: boolean;
++  readonly maxRpm: number;
++  readonly maxInMeasuredRange: boolean;
++  readonly hoverPower_W: number;
++  /** Usable battery energy over hover power, s */
++  readonly hoverEndurance_s: number;
++  /** Largest thrust over weight: what is left above 1 is what the drone manoeuvres with */
++  readonly thrustToWeight: number;
++  /** Largest vertical acceleration from a hover, m/s^2 */
++  readonly maxClimbAcceleration_m_s2: number;
++  /** Largest roll acceleration, rad/s^2: the two rotors of one side at full thrust, the other two stopped */
++  readonly maxRollAcceleration_rad_s2: number;
++  /**
++   * Largest rate of a level turn at `TURN_REFERENCE_SPEED`, rad/s: g sqrt(n^2 - 1) / V with the
++   * load factor n equal to the thrust-to-weight ratio. What a heavier battery takes away.
++   */
++  readonly maxTurnRate_rad_s: number;
++  /** Speed of a free fall with the motors stopped, m/s */
++  readonly terminalSpeed_m_s: number;
++  /**
++   * Level top speed with static thrust, m/s. An upper bound: a propeller gives less thrust as
++   * the air comes at it, and the static coefficients do not know that.
++   */
++  readonly topSpeedStaticBound_m_s: number;
++  /** Ideal induced power over shaft power of the propeller at rest */
++  readonly figureOfMerit: number;
++  readonly evidence: Evidence;
++}
++
++export function figures(drone: Drone, density_kg_m3: number): DroneFigures {
++  const { motor, propeller, battery, dragArea_m2 } = drone.design;
++  const weight = drone.mass_kg * G0;
++  const nHover = hoverSpeed(drone, density_kg_m3);
++  const nMax = maxSpeed(motor, propeller, density_kg_m3, battery.voltage_V);
++  const tMax = maxThrust_N(drone, density_kg_m3);
++  const power = hoverPower_W(drone, density_kg_m3);
++  const d = Math.abs(drone.rotors[0].position[2]);
++  const horizontal = Math.sqrt(Math.max(0, tMax * tMax - weight * weight));
++  return {
++    mass_kg: drone.mass_kg,
++    hoverRpm: nHover * 60,
++    hoverInMeasuredRange: inMeasuredRange(propeller, nHover),
++    maxRpm: nMax * 60,
++    maxInMeasuredRange: inMeasuredRange(propeller, nMax),
++    hoverPower_W: power,
++    hoverEndurance_s: usableEnergy_J(battery) / power,
++    thrustToWeight: tMax / weight,
++    maxClimbAcceleration_m_s2: (tMax - weight) / drone.mass_kg,
++    maxRollAcceleration_rad_s2: (d * (tMax / 2)) / drone.inertia[0],
++    maxTurnRate_rad_s: (G0 * Math.sqrt(Math.max(0, (tMax / weight) ** 2 - 1))) / TURN_REFERENCE_SPEED,
++    terminalSpeed_m_s: dragArea_m2 > 0 ? Math.sqrt((2 * weight) / (density_kg_m3 * dragArea_m2)) : Number.POSITIVE_INFINITY,
++    topSpeedStaticBound_m_s: dragArea_m2 > 0 ? Math.sqrt((2 * horizontal) / (density_kg_m3 * dragArea_m2)) : Number.POSITIVE_INFINITY,
++    figureOfMerit: figureOfMerit(propeller),
++    evidence: drone.evidence,
++  };
++}
+diff --git a/packages/physics/src/drone/index.ts b/packages/physics/src/drone/index.ts
+new file mode 100644
+index 0000000..572f4e8
+--- /dev/null
++++ b/packages/physics/src/drone/index.ts
+@@ -0,0 +1,6 @@
++// Free flight of a small drone, six degrees of freedom (spike of study 002). Imported as @jet-workshop/physics/drone.
++export * from "./vec.ts";
++export * from "./propulsion.ts";
++export * from "./design.ts";
++export * from "./model.ts";
++export * from "./pilot.ts";
+diff --git a/packages/physics/src/drone/model.ts b/packages/physics/src/drone/model.ts
+new file mode 100644
+index 0000000..a6a6fcc
+--- /dev/null
++++ b/packages/physics/src/drone/model.ts
+@@ -0,0 +1,265 @@
++/**
++ * A rigid body in free flight, six degrees of freedom: the riskiest piece of the drone arena,
++ * tried alone (spike of study 002).
++ *
++ * State: position and velocity in world axes, attitude as a unit quaternion (body to world),
++ * angular velocity in body axes, the speed of each of the four rotors and the energy taken
++ * from the battery. Eighteen numbers.
++ *
++ *   m dv/dt     = R(q) [0, sum T_i, 0] - (1/2) rho CdA |v_air| v_air - m g [0, 1, 0]
++ *   dp/dt       = v
++ *   dq/dt       = (1/2) q (omega, 0)
++ *   I domega/dt = tau - omega x (I omega)
++ *   tau         = [ -sum z_i T_i,  sum s_i Q_i,  sum x_i T_i ]
++ *   dn_i/dt     = (n_i,commanded - n_i) / tau_rotor
++ *   dE/dt       = sum V_i I_i + avionics
++ *
++ * with T_i and Q_i from the propeller coefficients (propulsion.ts) and v_air the velocity
++ * through the air. Rotor thrust acts along the body's +Y at the rotor's position; its reaction
++ * torque Q_i acts about +Y with the sign of the rotor's spin.
++ *
++ * What the model does not have, declared: the gyroscopic torque of the spinning rotors, blade
++ * flapping and the rotor drag that grows with speed, the loss of thrust with advance ratio,
++ * ground effect, the torque a rotor takes to accelerate, battery sag, and any aerodynamic
++ * moment on the body. Study 002 says which of them matter for a game and in what order.
++ *
++ * Integration: the fixed step and the classical fourth-order Runge-Kutta of the flight model
++ * (flight/model.ts), the same `DT`. `step` is a pure function. The quaternion is brought back
++ * to unit length after each step. The flight controller is evaluated inside the derivative, as
++ * a loop much faster than the step; the pilot's command is held over the step.
++ */
++
++import { atmosphere, G0, type Air } from "../flight/atmosphere.ts";
++import { DT } from "../flight/model.ts";
++import type { Drone } from "./design.ts";
++import { maxSpeed, motorAt, speedForThrust, thrust_N, torqueArm_m, torque_Nm, usableEnergy_J } from "./propulsion.ts";
++import { cross, norm, qconj, qmul, qnormalize, rotate, type Quat, type V3 } from "./vec.ts";
++
++export { DT };
++
++export type Rotor4 = readonly [number, number, number, number];
++
++export interface Environment {
++  /** The air at a height above the ground, m */
++  readonly air: (height_m: number) => Pick<Air, "density_kg_m3">;
++  /** Wind, world axes, m/s */
++  readonly wind: V3;
++  /** Gravity, m/s^2 */
++  readonly g: number;
++}
++
++/** The standard atmosphere of the flight model, still air. */
++export const STANDARD: Environment = { air: atmosphere, wind: [0, 0, 0], g: G0 };
++
++export interface DroneState {
++  readonly t: number;
++  /** World axes, m: +X forward, +Y up, +Z right */
++  readonly position: V3;
++  readonly velocity: V3;
++  /** Body to world */
++  readonly attitude: Quat;
++  /** Angular velocity in body axes, rad/s */
++  readonly bodyRates: V3;
++  /** Front-right, back-right, back-left, front-left, rev/s */
++  readonly rotorSpeeds: Rotor4;
++  /** Energy taken from the battery, J */
++  readonly energyUsed_J: number;
++  /** Set when the usable energy is gone: the motors stop and the rest is a fall. */
++  readonly batteryEmptyAt: number | null;
++}
++
++/**
++ * What is asked of the drone for one step.
++ * - "rotors": the speed of each rotor directly. For tests and for a stopped drone.
++ * - "rates": total thrust and body rates, the acro mode of a flight controller.
++ * - "attitude": total thrust and an attitude to hold, with body rates as feed-forward: the
++ *   self-levelling mode.
++ */
++export type Command =
++  | { readonly mode: "rotors"; readonly speeds: Rotor4 }
++  | { readonly mode: "rates"; readonly thrust_N: number; readonly rates: V3 }
++  | { readonly mode: "attitude"; readonly thrust_N: number; readonly attitude: Quat; readonly rates: V3 };
++
++/**
++ * Gains of the flight controller, 1/s. Properties of the control, not of the airframe: the
++ * rate loop closes at about 25 rad/s and the attitude loop at 8 rad/s. Chosen for a damped
++ * response with the rotor lag of design.ts (rate loop: damping ratio 1 / (2 sqrt(k tau)) = 0.58).
++ */
++export const RATE_GAIN = 25;
++export const ATTITUDE_GAIN = 8;
++
++/** The order of the numbers in the integrated vector. */
++const N = 18;
++type Vec = readonly number[];
++
++function pack(s: DroneState): Vec {
++  return [...s.position, ...s.velocity, ...s.attitude, ...s.bodyRates, ...s.rotorSpeeds, s.energyUsed_J];
++}
++
++const at = (y: Vec, i: number): number => y[i] as number;
++
++/** Thrusts of the four rotors that give a total thrust and a body torque, before any limit. */
++export function mix(drone: Drone, thrust: number, torque: V3): Rotor4 {
++  const d = Math.abs(drone.rotors[0].position[0]);
++  const arm = torqueArm_m(drone.design.propeller);
++  const out = drone.rotors.map((r) => thrust / 4 + (torque[2] / (4 * d)) * Math.sign(r.position[0]) - (torque[0] / (4 * d)) * Math.sign(r.position[2]) + (torque[1] / (4 * arm)) * r.spin);
++  return out as unknown as Rotor4;
++}
++
++/** Body rates the controller asks for, rad/s. */
++function wantedRates(cmd: Exclude<Command, { mode: "rotors" }>, q: Quat): V3 {
++  if (cmd.mode === "rates") return cmd.rates;
++  // Attitude error in body axes: the rotation that takes the body to the wanted attitude.
++  const e = qmul(qconj(q), cmd.attitude);
++  const s = e[3] < 0 ? -2 : 2;
++  return [cmd.rates[0] + ATTITUDE_GAIN * s * e[0], cmd.rates[1] + ATTITUDE_GAIN * s * e[1], cmd.rates[2] + ATTITUDE_GAIN * s * e[2]];
++}
++
++/** Rotor speeds the flight controller commands, rev/s, inside what motor and battery can give. */
++export function commandedSpeeds(drone: Drone, cmd: Command, q: Quat, omega: V3, density: number): Rotor4 {
++  const { motor, propeller, battery } = drone.design;
++  const nMax = maxSpeed(motor, propeller, density, battery.voltage_V);
++  const clamp = (n: number): number => Math.min(nMax, Math.max(0, n));
++  if (cmd.mode === "rotors") return cmd.speeds.map(clamp) as unknown as Rotor4;
++  const want = wantedRates(cmd, q);
++  const I = drone.inertia;
++  const h: V3 = [I[0] * omega[0], I[1] * omega[1], I[2] * omega[2]];
++  const gyro = cross(omega, h);
++  // Torque for the wanted angular acceleration, plus the term that holds a steady rotation.
++  const torque: V3 = [
++    I[0] * RATE_GAIN * (want[0] - omega[0]) + gyro[0],
++    I[1] * RATE_GAIN * (want[1] - omega[1]) + gyro[1],
++    I[2] * RATE_GAIN * (want[2] - omega[2]) + gyro[2],
++  ];
++  const thrusts = mix(drone, Math.max(0, cmd.thrust_N), torque);
++  return thrusts.map((t) => clamp(speedForThrust(propeller, density, t))) as unknown as Rotor4;
++}
++
++function derivative(y: Vec, cmd: Command, drone: Drone, env: Environment, motorsOn: boolean): Vec {
++  const v: V3 = [at(y, 3), at(y, 4), at(y, 5)];
++  const q = qnormalize([at(y, 6), at(y, 7), at(y, 8), at(y, 9)]);
++  const omega: V3 = [at(y, 10), at(y, 11), at(y, 12)];
++  const n: Rotor4 = [at(y, 13), at(y, 14), at(y, 15), at(y, 16)];
++  const { propeller, motor, dragArea_m2, avionicsPower_W } = drone.design;
++  const rho = env.air(at(y, 1)).density_kg_m3;
++
++  const wanted: Rotor4 = motorsOn ? commandedSpeeds(drone, cmd, q, omega, rho) : [0, 0, 0, 0];
++
++  let total = 0;
++  let tx = 0;
++  let ty = 0;
++  let tz = 0;
++  let power = motorsOn ? avionicsPower_W : 0;
++  for (let i = 0; i < 4; i++) {
++    const r = drone.rotors[i as 0 | 1 | 2 | 3];
++    const ni = Math.max(0, n[i as 0 | 1 | 2 | 3]);
++    const thrust = thrust_N(propeller, rho, ni);
++    total += thrust;
++    tx -= r.position[2] * thrust;
++    tz += r.position[0] * thrust;
++    ty += r.spin * torque_Nm(propeller, rho, ni);
++    if (motorsOn) power += motorAt(motor, propeller, rho, ni).power_W;
++  }
++
++  const lift = rotate(q, [0, total, 0]);
++  const air: V3 = [v[0] - env.wind[0], v[1] - env.wind[1], v[2] - env.wind[2]];
++  const k = -0.5 * rho * dragArea_m2 * norm(air);
++  const m = drone.mass_kg;
++  const I = drone.inertia;
++  const gyro = cross(omega, [I[0] * omega[0], I[1] * omega[1], I[2] * omega[2]]);
++  // dq/dt = (1/2) q (omega, 0)
++  const qd = qmul(q, [omega[0], omega[1], omega[2], 0]);
++  const tau = drone.rotorTimeConstant_s;
++  return [
++    v[0],
++    v[1],
++    v[2],
++    (lift[0] + k * air[0]) / m,
++    (lift[1] + k * air[1]) / m - env.g,
++    (lift[2] + k * air[2]) / m,
++    qd[0] / 2,
++    qd[1] / 2,
++    qd[2] / 2,
++    qd[3] / 2,
++    (tx - gyro[0]) / I[0],
++    (ty - gyro[1]) / I[1],
++    (tz - gyro[2]) / I[2],
++    (wanted[0] - n[0]) / tau,
++    (wanted[1] - n[1]) / tau,
++    (wanted[2] - n[2]) / tau,
++    (wanted[3] - n[3]) / tau,
++    power,
++  ];
++}
++
++function axpy(y: Vec, k: Vec, s: number): Vec {
++  return Array.from({ length: N }, (_, i) => at(y, i) + at(k, i) * s);
++}
++
++/** Advances the drone by `dt` seconds. Pure: the same inputs give the same output, bit for bit. */
++export function step(s: DroneState, cmd: Command, drone: Drone, dt: number = DT, env: Environment = STANDARD): DroneState {
++  const motorsOn = s.batteryEmptyAt === null;
++  const y = pack(s);
++  const f = (z: Vec): Vec => derivative(z, cmd, drone, env, motorsOn);
++  const k1 = f(y);
++  const k2 = f(axpy(y, k1, dt / 2));
++  const k3 = f(axpy(y, k2, dt / 2));
++  const k4 = f(axpy(y, k3, dt));
++  const next = Array.from({ length: N }, (_, i) => at(y, i) + (dt / 6) * (at(k1, i) + 2 * at(k2, i) + 2 * at(k3, i) + at(k4, i)));
++  const t = s.t + dt;
++  const energy = at(next, 17);
++  const q = qnormalize([at(next, 6), at(next, 7), at(next, 8), at(next, 9)]);
++  return {
++    t,
++    position: [at(next, 0), at(next, 1), at(next, 2)],
++    velocity: [at(next, 3), at(next, 4), at(next, 5)],
++    attitude: q,
++    bodyRates: [at(next, 10), at(next, 11), at(next, 12)],
++    rotorSpeeds: [Math.max(0, at(next, 13)), Math.max(0, at(next, 14)), Math.max(0, at(next, 15)), Math.max(0, at(next, 16))],
++    energyUsed_J: energy,
++    // The step in which the usable energy runs out is the last one with power: the instant is known to within one step.
++    batteryEmptyAt: s.batteryEmptyAt ?? (energy >= usableEnergy_J(drone.design.battery) ? t : null),
++  };
++}
++
++/** A drone at rest in the air (or wherever the caller puts it), level, rotors stopped. */
++export function restState(position: V3 = [0, 0, 0]): DroneState {
++  return { t: 0, position, velocity: [0, 0, 0], attitude: [0, 0, 0, 1], bodyRates: [0, 0, 0], rotorSpeeds: [0, 0, 0, 0], energyUsed_J: 0, batteryEmptyAt: null };
++}
++
++/** What a page or a test reads from a state. Pure. */
++export interface DroneObservation {
++  readonly speed_m_s: number;
++  readonly height_m: number;
++  /** Thrust of each rotor, N */
++  readonly thrusts: Rotor4;
++  readonly totalThrust_N: number;
++  readonly weight_N: number;
++  /** Electrical power drawn from the battery, W */
++  readonly power_W: number;
++  /** Usable energy left over usable energy, 0 to 1 */
++  readonly batteryFraction: number;
++  /** Body +Y in world axes */
++  readonly up: V3;
++  /** Body +X in world axes */
++  readonly forward: V3;
++}
++
++export function observe(s: DroneState, drone: Drone, env: Environment = STANDARD): DroneObservation {
++  const { propeller, motor, battery, avionicsPower_W } = drone.design;
++  const rho = env.air(s.position[1]).density_kg_m3;
++  const thrusts = s.rotorSpeeds.map((n) => thrust_N(propeller, rho, n)) as unknown as Rotor4;
++  const on = s.batteryEmptyAt === null;
++  const usable = usableEnergy_J(battery);
++  return {
++    speed_m_s: norm(s.velocity),
++    height_m: s.position[1],
++    thrusts,
++    totalThrust_N: thrusts[0] + thrusts[1] + thrusts[2] + thrusts[3],
++    weight_N: drone.mass_kg * env.g,
++    power_W: on ? s.rotorSpeeds.reduce((p, n) => p + motorAt(motor, propeller, rho, n).power_W, avionicsPower_W) : 0,
++    batteryFraction: Math.max(0, 1 - s.energyUsed_J / usable),
++    up: rotate(s.attitude, [0, 1, 0]),
++    forward: rotate(s.attitude, [1, 0, 0]),
++  };
++}
+diff --git a/packages/physics/src/drone/pilot.ts b/packages/physics/src/drone/pilot.ts
+new file mode 100644
+index 0000000..eee0472
+--- /dev/null
++++ b/packages/physics/src/drone/pilot.ts
+@@ -0,0 +1,66 @@
++/**
++ * From sticks to a command: the assisted mode a keyboard needs. Not physics: a control law on
++ * top of the model, the same for a player and for a bot.
++ *
++ * The right stick tilts the drone (the angle is held, and it levels itself when released), the
++ * left stick's vertical axis asks for a climb rate and its horizontal axis for a yaw rate.
++ */
++
++import type { Drone } from "./design.ts";
++import { maxThrust_N } from "./design.ts";
++import type { Command, DroneState, Environment } from "./model.ts";
++import { STANDARD } from "./model.ts";
++import { fromAxisAngle, qmul, rotate, type Quat } from "./vec.ts";
++
++const DEG = Math.PI / 180;
++
++/** Limits of the assisted mode. Properties of the control. */
++export const ASSIST = {
++  /** Largest tilt the sticks can ask for, rad */
++  maxTilt: 40 * DEG,
++  /** Largest climb or descent rate, m/s */
++  maxClimb_m_s: 6,
++  /** Largest yaw rate, rad/s */
++  maxYawRate: 120 * DEG,
++  /** Gain from climb-rate error to vertical acceleration, 1/s */
++  climbGain: 3,
++} as const;
++
++export interface Sticks {
++  /** -1 to 1: positive climbs */
++  readonly climb: number;
++  /** -1 to 1: positive turns right (clockwise seen from above) */
++  readonly yaw: number;
++  /** -1 to 1: positive tilts the nose down and flies forward */
++  readonly forward: number;
++  /** -1 to 1: positive tilts to the right and flies right */
++  readonly right: number;
++}
++
++export const CENTRED: Sticks = { climb: 0, yaw: 0, forward: 0, right: 0 };
++
++const unit = (x: number): number => Math.min(1, Math.max(-1, x));
++
++/** The attitude for a heading (rad, positive to the left, about +Y) and a tilt. */
++export function attitudeFor(heading: number, forward: number, right: number): Quat {
++  const yaw = fromAxisAngle([0, 1, 0], heading);
++  const pitch = fromAxisAngle([0, 0, 1], -unit(forward) * ASSIST.maxTilt);
++  const roll = fromAxisAngle([1, 0, 0], unit(right) * ASSIST.maxTilt);
++  return qmul(yaw, qmul(pitch, roll));
++}
++
++/** Heading after `dt` seconds of yaw stick, rad. */
++export function nextHeading(heading: number, sticks: Sticks, dt: number): number {
++  return heading - unit(sticks.yaw) * ASSIST.maxYawRate * dt;
++}
++
++/** The command of the assisted mode for a state, a heading to hold and the sticks. Pure. */
++export function assistedCommand(s: DroneState, drone: Drone, heading: number, sticks: Sticks, env: Environment = STANDARD): Command {
++  const rho = env.air(s.position[1]).density_kg_m3;
++  const wantClimb = unit(sticks.climb) * ASSIST.maxClimb_m_s;
++  const accel = env.g + ASSIST.climbGain * (wantClimb - s.velocity[1]);
++  // Only the vertical part of the thrust holds the height: divide by how upright the body is.
++  const upright = Math.max(0.5, rotate(s.attitude, [0, 1, 0])[1]);
++  const thrust = Math.min(maxThrust_N(drone, rho), Math.max(0, (drone.mass_kg * accel) / upright));
++  return { mode: "attitude", thrust_N: thrust, attitude: attitudeFor(heading, sticks.forward, sticks.right), rates: [0, -unit(sticks.yaw) * ASSIST.maxYawRate, 0] };
++}
+diff --git a/packages/physics/src/drone/propulsion.ts b/packages/physics/src/drone/propulsion.ts
+new file mode 100644
+index 0000000..95eca1c
+--- /dev/null
++++ b/packages/physics/src/drone/propulsion.ts
+@@ -0,0 +1,242 @@
++/**
++ * Propeller, motor and battery of the free-flight spike.
++ *
++ * Propeller, in the coefficients of the UIUC Propeller Database (static runs, advance ratio 0):
++ *   T = CT rho n^2 D^4,   P = CP rho n^3 D^5,   Q = P / (2 pi n)
++ * with n in revolutions per second and D the diameter.
++ *
++ * Motor, the three-constant model (speed constant Kv, winding resistance R, no-load current I0):
++ *   I = Q Kv + I0,   V = I R + omega / Kv        (Kv in rad/s per volt, omega = 2 pi n)
++ * It is solved backwards: the propeller sets the torque at a shaft speed, the motor says what
++ * current and voltage that takes. The largest shaft speed is the one that needs the whole
++ * battery voltage, or the motor's current limit, whichever comes first.
++ *
++ * Battery: an energy store at its nominal voltage. No sag, no internal resistance, no Peukert
++ * effect, no temperature: declared simplifications of the spike (study 002 lists the models
++ * that add them).
++ */
++
++import type { Evidence } from "../propulsion/contract.ts";
++
++/** One row of a UIUC static run: the propeller on a stand, no wind. */
++export interface StaticPoint {
++  readonly rpm: number;
++  readonly ct: number;
++  readonly cp: number;
++}
++
++export interface Propeller {
++  readonly id: string;
++  /** Diameter, m */
++  readonly diameter_m: number;
++  /** Thrust coefficient used by the model (static) */
++  readonly ct: number;
++  /** Power coefficient used by the model (static) */
++  readonly cp: number;
++  /** Shaft speeds of the static run the coefficients come from, rpm; outside them the coefficients are an extrapolation */
++  readonly measuredRpm: readonly [number, number];
++  /** Half the spread of the measured CT over the run, relative: the input uncertainty of using one value */
++  readonly ctHalfBand: number;
++  readonly cpHalfBand: number;
++  /** Mass of one propeller, kg */
++  readonly mass_kg: number;
++  readonly source: string;
++}
++
++/**
++ * Static run of the DA4002 5x3.75 propeller, UIUC Propeller Database, volume 2
++ * (https://m-selig.ae.illinois.edu/props/volume-2/propDB-volume-2.html, file
++ * da4002_5x3.75_static_1121md.txt; Deters, Ananda and Selig, AIAA Paper 2014-2151).
++ * Class `measured`, with one caveat that keeps it out of any validation: the file was read once,
++ * through a page-summarising tool, not downloaded and not read twice (docs/PROCESS.md, evidence
++ * rule 6). The lane that builds on this downloads the file to .cache/ and checks every digit.
++ */
++// UNVERIFIED: single reading of the UIUC file through a summarising tool, on 10 December 2026.
++export const DA4002_5X375_STATIC: readonly StaticPoint[] = [
++  { rpm: 1410.0, ct: 0.117996, cp: 0.097429 },
++  { rpm: 1976.667, ct: 0.124035, cp: 0.09569 },
++  { rpm: 2446.667, ct: 0.123977, cp: 0.095134 },
++  { rpm: 3060.0, ct: 0.122526, cp: 0.093445 },
++  { rpm: 3550.0, ct: 0.123508, cp: 0.091795 },
++  { rpm: 3986.667, ct: 0.125492, cp: 0.09188 },
++  { rpm: 4513.333, ct: 0.125092, cp: 0.089659 },
++  { rpm: 4966.667, ct: 0.124781, cp: 0.090452 },
++  { rpm: 5533.333, ct: 0.122616, cp: 0.087334 },
++  { rpm: 5930.0, ct: 0.125383, cp: 0.088644 },
++  { rpm: 6483.333, ct: 0.128062, cp: 0.091539 },
++  { rpm: 6913.333, ct: 0.129589, cp: 0.089348 },
++  { rpm: 7440.0, ct: 0.12902, cp: 0.092551 },
++];
++
++/** International inch, m (the same exact value as flight/units.ts). */
++const M_PER_IN = 0.0254;
++
++/**
++ * A propeller of the model from a static run. The coefficients are those of ONE measured row,
++ * the one named by `rowRpm`: no row is averaged, smoothed or interpolated (CLAUDE.md, data
++ * honesty). The spread of the other rows around it is kept as the input uncertainty.
++ */
++export function propellerFromStaticRun(id: string, diameter_m: number, run: readonly StaticPoint[], rowRpm: number, mass_kg: number, source: string): Propeller {
++  const row = run.find((p) => p.rpm === rowRpm);
++  if (!row) throw new RangeError(`no measured row at ${rowRpm} rpm`);
++  const cts = run.map((p) => p.ct);
++  const cps = run.map((p) => p.cp);
++  const rpms = run.map((p) => p.rpm);
++  return {
++    id,
++    diameter_m,
++    ct: row.ct,
++    cp: row.cp,
++    measuredRpm: [Math.min(...rpms), Math.max(...rpms)],
++    ctHalfBand: (Math.max(...cts) - Math.min(...cts)) / 2 / row.ct,
++    cpHalfBand: (Math.max(...cps) - Math.min(...cps)) / 2 / row.cp,
++    mass_kg,
++    source,
++  };
++}
++
++/**
++ * The spike's propeller: the DA4002 5x3.75 with the coefficients of its 5930 rpm row, the
++ * measured row nearest the hover speed of the spike's drone. Diameter: the nominal 5 in; the
++ * database computes its coefficients with the true diameter, which the spike did not read.
++ * Mass: a declared 3 g, `estimated`.
++ */
++// UNVERIFIED: nominal diameter used in place of the true diameter of the tested propeller.
++export const SPIKE_PROPELLER: Propeller = propellerFromStaticRun("da4002-5x3.75", 5 * M_PER_IN, DA4002_5X375_STATIC, 5930.0, 0.003, "UIUC Propeller Database, volume 2, da4002_5x3.75_static_1121md.txt");
++
++export function thrust_N(p: Propeller, density_kg_m3: number, n_rev_s: number): number {
++  return p.ct * density_kg_m3 * n_rev_s * n_rev_s * p.diameter_m ** 4;
++}
++
++export function shaftPower_W(p: Propeller, density_kg_m3: number, n_rev_s: number): number {
++  return p.cp * density_kg_m3 * Math.abs(n_rev_s) ** 3 * p.diameter_m ** 5;
++}
++
++/** Shaft torque, N m: P / (2 pi n) = CP rho n^2 D^5 / (2 pi). */
++export function torque_Nm(p: Propeller, density_kg_m3: number, n_rev_s: number): number {
++  return (p.cp * density_kg_m3 * n_rev_s * n_rev_s * p.diameter_m ** 5) / (2 * Math.PI);
++}
++
++/** Shaft speed that gives a thrust, rev/s. */
++export function speedForThrust(p: Propeller, density_kg_m3: number, thrust: number): number {
++  return thrust <= 0 ? 0 : Math.sqrt(thrust / (p.ct * density_kg_m3 * p.diameter_m ** 4));
++}
++
++/** Reaction torque over thrust, m: Q / T = CP D / (2 pi CT). */
++export function torqueArm_m(p: Propeller): number {
++  return (p.cp * p.diameter_m) / (2 * Math.PI * p.ct);
++}
++
++/**
++ * Figure of merit of the propeller at rest: the ideal induced power of an actuator disk of the
++ * same area, T^1.5 / sqrt(2 rho A), over the shaft power. For these coefficients it does not
++ * depend on speed or density: FM = CT^1.5 / (CP sqrt(pi / 2)). Below 1 for any real rotor.
++ */
++export function figureOfMerit(p: Propeller): number {
++  return p.ct ** 1.5 / (p.cp * Math.sqrt(Math.PI / 2));
++}
++
++/** Whether a shaft speed is inside the static run the coefficients come from. */
++export function inMeasuredRange(p: Propeller, n_rev_s: number): boolean {
++  const rpm = n_rev_s * 60;
++  return rpm >= p.measuredRpm[0] && rpm <= p.measuredRpm[1];
++}
++
++export interface Motor {
++  readonly id: string;
++  /** Speed constant, rpm per volt (as motors are sold) */
++  readonly kv_rpm_V: number;
++  /** Winding resistance, ohm */
++  readonly resistance_ohm: number;
++  /** No-load current, A */
++  readonly noLoadCurrent_A: number;
++  /** Largest continuous current, A */
++  readonly maxCurrent_A: number;
++  readonly mass_kg: number;
++  readonly evidence: Evidence;
++}
++
++/**
++ * The spike's motor. NOT a real product: constants of a plausible order for a small outrunner,
++ * declared so the chain from battery to thrust can be exercised. `estimated`.
++ */
++// UNVERIFIED: placeholder constants, no datasheet and no bench measurement behind them.
++export const SPIKE_MOTOR: Motor = { id: "placeholder-1500kv", kv_rpm_V: 1500, resistance_ohm: 0.2, noLoadCurrent_A: 0.4, maxCurrent_A: 12, mass_kg: 0.012, evidence: "estimated" };
++
++/** Torque constant, N m per ampere: the inverse of Kv in rad/s per volt. */
++export function torqueConstant(m: Motor): number {
++  return 60 / (2 * Math.PI * m.kv_rpm_V);
++}
++
++export interface MotorPoint {
++  readonly current_A: number;
++  readonly voltage_V: number;
++  /** Electrical power into the motor, W */
++  readonly power_W: number;
++}
++
++/** What the motor draws to turn the propeller steadily at `n_rev_s`. At rest it draws nothing. */
++export function motorAt(m: Motor, p: Propeller, density_kg_m3: number, n_rev_s: number): MotorPoint {
++  if (n_rev_s <= 0) return { current_A: 0, voltage_V: 0, power_W: 0 };
++  const kt = torqueConstant(m);
++  const current = torque_Nm(p, density_kg_m3, n_rev_s) / kt + m.noLoadCurrent_A;
++  const voltage = current * m.resistance_ohm + kt * 2 * Math.PI * n_rev_s;
++  return { current_A: current, voltage_V: voltage, power_W: current * voltage };
++}
++
++/** Largest steady shaft speed with `voltage_V` at the motor, rev/s: the voltage limit or the current limit. */
++export function maxSpeed(m: Motor, p: Propeller, density_kg_m3: number, voltage_V: number): number {
++  const kt = torqueConstant(m);
++  // Q = cq rho omega^2, omega in rad/s
++  const cq = (p.cp * p.diameter_m ** 5) / (8 * Math.PI ** 3);
++  // V = R I0 + (R cq rho / kt) omega^2 + kt omega
++  const a = (m.resistance_ohm * cq * density_kg_m3) / kt;
++  const b = kt;
++  const c = m.resistance_ohm * m.noLoadCurrent_A - voltage_V;
++  if (c >= 0) return 0;
++  const byVoltage = a > 0 ? (-b + Math.sqrt(b * b - 4 * a * c)) / (2 * a) : -c / b;
++  const byCurrent = Math.sqrt(((m.maxCurrent_A - m.noLoadCurrent_A) * kt) / (cq * density_kg_m3));
++  return Math.min(byVoltage, byCurrent) / (2 * Math.PI);
++}
++
++export interface Battery {
++  /** Nominal voltage of the pack, V */
++  readonly voltage_V: number;
++  /** Rated capacity, A h */
++  readonly capacity_Ah: number;
++  /** Specific energy of the pack, W h per kg */
++  readonly specificEnergy_Wh_kg: number;
++  /** Share of the rated energy the flight may use; the rest is the reserve that protects the cells */
++  readonly usableFraction: number;
++}
++
++/**
++ * Specific energy of a lithium-polymer pack, W h/kg, and the share that may be used: 140 W h/kg
++ * and 0.85 ("a 15% remaining capacity"), both `report text` of Dai, Quan, Ren and Cai, "An
++ * Analytical Design Optimization Method for Electric Propulsion Systems of Multicopter UAVs with
++ * Desired Hovering Endurance", arXiv:1809.02472, as summarised by a page-reading tool on
++ * 10 December 2026.
++ */
++// UNVERIFIED: read through a summarising tool; confirm both figures against the PDF.
++export const LIPO_SPECIFIC_ENERGY_WH_KG = 140;
++export const LIPO_USABLE_FRACTION = 0.85;
++
++/** Nominal voltage of one lithium-polymer cell, V (the figure packs are sold by). */
++// UNVERIFIED: the customary 3.7 V per cell; find a cell datasheet.
++export const LIPO_CELL_VOLTAGE = 3.7;
++
++export function lipo(cells: number, capacity_Ah: number): Battery {
++  return { voltage_V: cells * LIPO_CELL_VOLTAGE, capacity_Ah, specificEnergy_Wh_kg: LIPO_SPECIFIC_ENERGY_WH_KG, usableFraction: LIPO_USABLE_FRACTION };
++}
++
++export function batteryEnergy_J(b: Battery): number {
++  return b.voltage_V * b.capacity_Ah * 3600;
++}
++
++export function usableEnergy_J(b: Battery): number {
++  return batteryEnergy_J(b) * b.usableFraction;
++}
++
++export function batteryMass_kg(b: Battery): number {
++  return (b.voltage_V * b.capacity_Ah) / b.specificEnergy_Wh_kg;
++}
+diff --git a/packages/physics/src/drone/vec.ts b/packages/physics/src/drone/vec.ts
+new file mode 100644
+index 0000000..f383575
+--- /dev/null
++++ b/packages/physics/src/drone/vec.ts
+@@ -0,0 +1,84 @@
++/**
++ * Three-vectors and unit quaternions for the free-flight spike.
++ *
++ * Axes, the same as the 3D view of the flight page (apps/web/src/flight/view3d/pose.ts),
++ * right-handed, in metres: +X forward, +Y up, +Z to the right. The body frame has the same
++ * names: +X nose, +Y up through the top plate (the thrust axis of a multirotor), +Z right arm.
++ * A quaternion is [x, y, z, w] and takes body vectors to world vectors.
++ * Positive rotations follow the right-hand rule: about +Z the nose rises (the convention of
++ * pose.ts), about +X the body rolls to the right, about +Y it yaws to the left.
++ */
++
++export type V3 = readonly [number, number, number];
++/** Unit quaternion, [x, y, z, w]: body to world. */
++export type Quat = readonly [number, number, number, number];
++
++export const ZERO: V3 = [0, 0, 0];
++export const UP: V3 = [0, 1, 0];
++export const IDENTITY: Quat = [0, 0, 0, 1];
++
++export function add(a: V3, b: V3): V3 {
++  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
++}
++
++export function sub(a: V3, b: V3): V3 {
++  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
++}
++
++export function scale(a: V3, s: number): V3 {
++  return [a[0] * s, a[1] * s, a[2] * s];
++}
++
++export function dot(a: V3, b: V3): number {
++  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
++}
++
++export function cross(a: V3, b: V3): V3 {
++  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
++}
++
++export function norm(a: V3): number {
++  return Math.hypot(a[0], a[1], a[2]);
++}
++
++export function qnorm(q: Quat): number {
++  return Math.hypot(q[0], q[1], q[2], q[3]);
++}
++
++export function qnormalize(q: Quat): Quat {
++  const n = qnorm(q);
++  return [q[0] / n, q[1] / n, q[2] / n, q[3] / n];
++}
++
++/** Hamilton product a b: the rotation b followed by the rotation a. */
++export function qmul(a: Quat, b: Quat): Quat {
++  return [
++    a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
++    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
++    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
++    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
++  ];
++}
++
++export function qconj(q: Quat): Quat {
++  return [-q[0], -q[1], -q[2], q[3]];
++}
++
++/** Rotation by `angle` radians about a unit `axis`. */
++export function fromAxisAngle(axis: V3, angle: number): Quat {
++  const s = Math.sin(angle / 2);
++  return [axis[0] * s, axis[1] * s, axis[2] * s, Math.cos(angle / 2)];
++}
++
++/** A body vector in world axes: v + 2 w (u x v) + 2 u x (u x v), for a unit quaternion (u, w). */
++export function rotate(q: Quat, v: V3): V3 {
++  const u: V3 = [q[0], q[1], q[2]];
++  const t = cross(u, v);
++  const tt = cross(u, t);
++  return [v[0] + 2 * (q[3] * t[0] + tt[0]), v[1] + 2 * (q[3] * t[1] + tt[1]), v[2] + 2 * (q[3] * t[2] + tt[2])];
++}
++
++/** A world vector in body axes. */
++export function rotateInverse(q: Quat, v: V3): V3 {
++  return rotate(qconj(q), v);
++}
+diff --git a/packages/physics/test/drone/freeflight.test.ts b/packages/physics/test/drone/freeflight.test.ts
+new file mode 100644
+index 0000000..d3b0494
+--- /dev/null
++++ b/packages/physics/test/drone/freeflight.test.ts
+@@ -0,0 +1,464 @@
++/**
++ * Spike of study 002: a rigid body in free flight, six degrees of freedom, checked against
++ * results known in closed form. These are verification checks (does the code solve its own
++ * equations?), not validation (do the equations describe a real drone?): no measured flight
++ * is compared here. Tolerances were written before the first run. One was wrong and was changed
++ * after it, `post hoc`: the angular momentum of check 5 (the note there and docs/cp say why).
++ * Each check prints what it measured.
++ */
++
++import { describe, expect, it } from "vitest";
++import { G0, SEA_LEVEL_DENSITY, atmosphere } from "../../src/flight/index.ts";
++import {
++  DT,
++  SPIKE_DESIGN,
++  STANDARD,
++  assistedCommand,
++  attitudeFor,
++  batteryMass_kg,
++  cross,
++  dot,
++  figureOfMerit,
++  figures,
++  fromAxisAngle,
++  hoverPower_W,
++  hoverSpeed,
++  inMeasuredRange,
++  makeDrone,
++  maxSpeed,
++  mix,
++  motorAt,
++  nextHeading,
++  norm,
++  observe,
++  qnorm,
++  restState,
++  rotate,
++  rotateInverse,
++  scale,
++  shaftPower_W,
++  step,
++  thrust_N,
++  torqueArm_m,
++  usableEnergy_J,
++  type Command,
++  type Drone,
++  type DroneState,
++  type Environment,
++  type Rotor4,
++  type V3,
++} from "../../src/drone/index.ts";
++import { report } from "../flight/fixtures.ts";
++
++const DEG = Math.PI / 180;
++const RHO0 = SEA_LEVEL_DENSITY;
++/** Air of constant density and no wind: what the closed-form results assume. */
++const UNIFORM: Environment = { air: () => ({ density_kg_m3: RHO0 }), wind: [0, 0, 0], g: G0 };
++
++const drone = makeDrone(SPIKE_DESIGN);
++
++function run(d: Drone, start: DroneState, command: (s: DroneState, i: number) => Command, seconds: number, env: Environment = UNIFORM, dt = DT, each?: (s: DroneState) => void): DroneState {
++  let s = start;
++  const n = Math.round(seconds / dt);
++  for (let i = 0; i < n; i++) {
++    s = step(s, command(s, i), d, dt, env);
++    each?.(s);
++  }
++  return s;
++}
++
++const all4 = (n: number): Rotor4 => [n, n, n, n];
++
++describe("check 0: the spike's drone, as the model sees it", () => {
++  it("prints the figures a workshop would show, each computed from the parts", () => {
++    const f = figures(drone, RHO0);
++    report("check 0: figures of the spike's drone at sea level", JSON.stringify(f));
++    report("check 0: inertia [Ixx, Iyy, Izz] kg m^2", drone.inertia, "battery mass kg", batteryMass_kg(SPIKE_DESIGN.battery));
++    expect(f.mass_kg).toBeGreaterThan(0.1);
++    expect(f.mass_kg).toBeLessThan(0.25);
++    // The hover is inside the static run of the propeller; full power is not, and the model says so.
++    expect(f.hoverInMeasuredRange).toBe(true);
++    expect(f.maxInMeasuredRange).toBe(false);
++    expect(f.thrustToWeight).toBeGreaterThan(1.5);
++    expect(f.evidence).toBe("estimated");
++  });
++
++  it("has a propeller whose figure of merit is below 1, as any real rotor's", () => {
++    const fm = figureOfMerit(SPIKE_DESIGN.propeller);
++    // The same number from the definition: ideal induced power over shaft power, at any speed.
++    const n = 100;
++    const t = thrust_N(SPIKE_DESIGN.propeller, RHO0, n);
++    const area = (Math.PI * SPIKE_DESIGN.propeller.diameter_m ** 2) / 4;
++    const ideal = t ** 1.5 / Math.sqrt(2 * RHO0 * area);
++    const direct = ideal / shaftPower_W(SPIKE_DESIGN.propeller, RHO0, n);
++    report("check 0: figure of merit of the propeller at rest", fm, "from the definition", direct, "CT half-band", SPIKE_DESIGN.propeller.ctHalfBand, "CP half-band", SPIKE_DESIGN.propeller.cpHalfBand);
++    expect(Math.abs(fm - direct) / direct).toBeLessThan(1e-12);
++    expect(fm).toBeGreaterThan(0.2);
++    expect(fm).toBeLessThan(1);
++  });
++});
++
++describe("check 1: in a hover, thrust equals weight", () => {
++  it("stays where it is for 20 s with the four rotors at the hover speed", () => {
++    const n = hoverSpeed(drone, RHO0);
++    const start: DroneState = { ...restState([0, 50, 0]), rotorSpeeds: all4(n) };
++    const o = observe(start, drone, UNIFORM);
++    report("check 1: hover speed rpm", n * 60, "total thrust N", o.totalThrust_N, "weight N", o.weight_N, "relative difference", (o.totalThrust_N - o.weight_N) / o.weight_N);
++    expect(Math.abs(o.totalThrust_N - o.weight_N) / o.weight_N).toBeLessThan(1e-12);
++    const end = run(drone, start, () => ({ mode: "rotors", speeds: all4(n) }), 20);
++    const drift = norm([end.position[0], end.position[1] - 50, end.position[2]]);
++    report("check 1: drift after 20 s of open-loop hover, m", drift, "speed m/s", norm(end.velocity));
++    expect(drift).toBeLessThan(1e-9);
++    expect(norm(end.bodyRates)).toBeLessThan(1e-12);
++  });
++
++  it("settles on thrust equal to weight from a disturbed start, with the controller closed", () => {
++    // Tilted 25 degrees, sinking at 3 m/s and turning, rotors stopped.
++    const start: DroneState = { ...restState([0, 80, 0]), velocity: [2, -3, 1], attitude: fromAxisAngle([0.6, 0, 0.8], 25 * DEG), bodyRates: [1, 0.5, -1] };
++    let heading = 0;
++    const end = run(drone, start, (s) => {
++      heading = nextHeading(heading, { climb: 0, yaw: 0, forward: 0, right: 0 }, DT);
++      return assistedCommand(s, drone, heading, { climb: 0, yaw: 0, forward: 0, right: 0 }, UNIFORM);
++    }, 30);
++    const o = observe(end, drone, UNIFORM);
++    report("check 1: after 30 s closed loop: thrust/weight", o.totalThrust_N / o.weight_N, "vertical speed m/s", end.velocity[1], "tilt deg", Math.acos(Math.min(1, o.up[1])) / DEG, "body rates rad/s", norm(end.bodyRates));
++    expect(Math.abs(o.totalThrust_N / o.weight_N - 1)).toBeLessThan(1e-6);
++    expect(Math.abs(end.velocity[1])).toBeLessThan(1e-6);
++    expect(Math.acos(Math.min(1, o.up[1]))).toBeLessThan(1e-6);
++  });
++});
++
++describe("check 2: a fall with the motors stopped reaches the terminal speed", () => {
++  const stopped: Command = { mode: "rotors", speeds: [0, 0, 0, 0] };
++  const vt = Math.sqrt((2 * drone.mass_kg * G0) / (RHO0 * SPIKE_DESIGN.dragArea_m2));
++
++  it("follows v(t) = vt tanh(g t / vt) in air of constant density", () => {
++    let worst = 0;
++    const end = run(drone, restState([0, 5000, 0]), () => stopped, 12, UNIFORM, DT, (s) => {
++      const exact = vt * Math.tanh((G0 * s.t) / vt);
++      worst = Math.max(worst, Math.abs(-s.velocity[1] - exact) / vt);
++    });
++    // The height fallen has a closed form too: (vt^2 / g) ln cosh(g t / vt).
++    const fallen = ((vt * vt) / G0) * Math.log(Math.cosh((G0 * end.t) / vt));
++    report("check 2: terminal speed m/s", vt, "speed after 12 s", -end.velocity[1], "largest error of v(t) over vt", worst, "height fallen m", 5000 - end.position[1], "closed form", fallen);
++    expect(worst).toBeLessThan(1e-8);
++    expect(Math.abs(5000 - end.position[1] - fallen)).toBeLessThan(1e-6);
++    expect(-end.velocity[1] / vt).toBeGreaterThan(0.999);
++    expect(figures(drone, RHO0).terminalSpeed_m_s).toBeCloseTo(vt, 12);
++  });
++
++  it("tracks the local terminal speed in the standard atmosphere, falling from 3000 m", () => {
++    const end = run(drone, restState([0, 3000, 0]), () => stopped, 60, STANDARD);
++    const local = Math.sqrt((2 * drone.mass_kg * G0) / (atmosphere(end.position[1]).density_kg_m3 * SPIKE_DESIGN.dragArea_m2));
++    report("check 2: standard atmosphere: height after 60 s m", end.position[1], "speed m/s", -end.velocity[1], "local terminal speed", local);
++    expect(end.position[1]).toBeGreaterThan(1000);
++    // The air thickens as it falls, so it runs a little faster than the local terminal speed: within 1 percent.
++    expect(Math.abs(-end.velocity[1] - local) / local).toBeLessThan(0.01);
++    expect(-end.velocity[1]).toBeGreaterThan(local);
++  });
++
++  it("does not depend on which way the body faces, and a tumble does not change the fall", () => {
++    const tumbling: DroneState = { ...restState([0, 5000, 0]), attitude: fromAxisAngle([0, 0, 1], 70 * DEG), bodyRates: [3, -2, 5] };
++    const end = run(drone, tumbling, () => stopped, 12, UNIFORM);
++    expect(Math.abs(-end.velocity[1] - vt * Math.tanh((G0 * 12) / vt)) / vt).toBeLessThan(1e-8);
++    expect(Math.abs(end.velocity[0]) + Math.abs(end.velocity[2])).toBeLessThan(1e-12);
++  });
++});
++
++describe("check 3: endurance is the battery's usable energy over the power drawn", () => {
++  it("empties the battery in a hover at the time the energy balance gives, to within one step", () => {
++    const n = hoverSpeed(drone, RHO0);
++    const power = hoverPower_W(drone, RHO0);
++    const expected = usableEnergy_J(SPIKE_DESIGN.battery) / power;
++    const start: DroneState = { ...restState([0, 50, 0]), rotorSpeeds: all4(n) };
++    let s = start;
++    let steps = 0;
++    while (s.batteryEmptyAt === null && steps < 200 * 60 / DT) {
++      s = step(s, { mode: "rotors", speeds: all4(n) }, drone, DT, UNIFORM);
++      steps++;
++    }
++    const motor = motorAt(SPIKE_DESIGN.motor, SPIKE_DESIGN.propeller, RHO0, n);
++    report("check 3: hover power W", power, "per motor: A", motor.current_A, "V", motor.voltage_V, "usable energy J", usableEnergy_J(SPIKE_DESIGN.battery));
++    report("check 3: battery empty at s", s.batteryEmptyAt, "energy balance s", expected, "difference s", (s.batteryEmptyAt ?? Number.NaN) - expected, "minutes", expected / 60);
++    expect(s.batteryEmptyAt).not.toBeNull();
++    expect(s.batteryEmptyAt! - expected).toBeGreaterThanOrEqual(0);
++    expect(s.batteryEmptyAt! - expected).toBeLessThanOrEqual(DT * (1 + 1e-9));
++    expect(figures(drone, RHO0).hoverEndurance_s).toBeCloseTo(expected, 9);
++    // Hover was held until then, and after it the drone falls: no thrust without energy.
++    expect(Math.abs(s.position[1] - 50)).toBeLessThan(1e-6);
++    const later = run(drone, s, () => ({ mode: "rotors", speeds: all4(n) }), 3);
++    report("check 3: 3 s after the battery is empty: height m", later.position[1], "vertical speed m/s", later.velocity[1], "rotor rpm", later.rotorSpeeds[0] * 60);
++    expect(later.velocity[1]).toBeLessThan(-10);
++    expect(later.energyUsed_J).toBe(s.energyUsed_J);
++  });
++
++  it("a bigger battery flies longer and manoeuvres worse, because it weighs", () => {
++    const sizes = [0.45, 0.85, 1.5, 2.2, 3.0];
++    const rows = sizes.map((ah) => {
++      const d = makeDrone({ ...SPIKE_DESIGN, battery: { ...SPIKE_DESIGN.battery, capacity_Ah: ah } });
++      const f = figures(d, RHO0);
++      return {
++        capacity_Ah: ah,
++        mass_kg: f.mass_kg,
++        endurance_min: f.hoverEndurance_s / 60,
++        thrustToWeight: f.thrustToWeight,
++        climb_m_s2: f.maxClimbAcceleration_m_s2,
++        turnRate_deg_s: f.maxTurnRate_rad_s / DEG,
++        rollAccel_rad_s2: f.maxRollAcceleration_rad_s2,
++        hoverRpm: f.hoverRpm,
++        hoverMeasured: f.hoverInMeasuredRange,
++      };
++    });
++    for (const r of rows) report("check 3: battery size against endurance and agility", JSON.stringify(r));
++    for (let i = 1; i < rows.length; i++) {
++      const a = rows[i - 1]!;
++      const b = rows[i]!;
++      expect(b.mass_kg).toBeGreaterThan(a.mass_kg);
++      expect(b.endurance_min).toBeGreaterThan(a.endurance_min);
++      // What the weight takes away: thrust to spare, climb and how tight it turns.
++      expect(b.thrustToWeight).toBeLessThan(a.thrustToWeight);
++      expect(b.climb_m_s2).toBeLessThan(a.climb_m_s2);
++      expect(b.turnRate_deg_s).toBeLessThan(a.turnRate_deg_s);
++      // Roll acceleration falls too, but only through the inertia the battery adds.
++      expect(b.rollAccel_rad_s2).toBeLessThan(a.rollAccel_rad_s2);
++      // Diminishing returns: each added ampere-hour buys less time than the one before.
++      if (i > 1) {
++        const before = rows[i - 2]!;
++        expect((b.endurance_min - a.endurance_min) / (b.capacity_Ah - a.capacity_Ah)).toBeLessThan((a.endurance_min - before.endurance_min) / (a.capacity_Ah - before.capacity_Ah));
++      }
++    }
++  });
++
++  it("with an ideal drive train, endurance peaks when the battery weighs twice the rest", () => {
++    // Hover power goes as weight^1.5 (actuator disk), battery energy as battery mass:
++    // t ~ mb / (m0 + mb)^1.5, largest at mb = 2 m0. The motor losses are switched off to see it.
++    const ideal = { ...SPIKE_DESIGN, avionicsPower_W: 0, motor: { ...SPIKE_DESIGN.motor, resistance_ohm: 0, noLoadCurrent_A: 0 } };
++    const rest = makeDrone(ideal).mass_kg - batteryMass_kg(ideal.battery);
++    const endurance = (ratio: number): number => {
++      const energy_Wh = ratio * rest * ideal.battery.specificEnergy_Wh_kg;
++      const d = makeDrone({ ...ideal, battery: { ...ideal.battery, capacity_Ah: energy_Wh / ideal.battery.voltage_V } });
++      return figures(d, RHO0).hoverEndurance_s;
++    };
++    let best = 0;
++    let bestRatio = 0;
++    for (let r = 0.5; r <= 4.0001; r += 0.001) {
++      const e = endurance(r);
++      if (e > best) {
++        best = e;
++        bestRatio = r;
++      }
++    }
++    report("check 3: ideal drive train: battery mass over the rest at the longest hover", bestRatio, "endurance there, min", best / 60, "at ratio 1", endurance(1) / 60, "at ratio 3", endurance(3) / 60);
++    expect(Math.abs(bestRatio - 2)).toBeLessThan(0.002);
++    // And the closed form of the ratio between two battery sizes: (1 / 2^1.5) / (2 / 3^1.5).
++    expect(Math.abs(endurance(1) / endurance(2) - 0.5 * 1.5 ** 1.5)).toBeLessThan(1e-9);
++  });
++});
++
++describe("check 4: a sustained turn is numerically stable", () => {
++  // A level turn to the left with the drag switched off, so the exact answer is a circle:
++  // thrust m g / cos(phi), radius V^2 / (g tan(phi)), turn rate g tan(phi) / V.
++  const still = makeDrone({ ...SPIKE_DESIGN, dragArea_m2: 0 });
++  const V = 10;
++  const phi = 45 * DEG;
++  const R = (V * V) / (G0 * Math.tan(phi));
++  const Omega = (G0 * Math.tan(phi)) / V;
++  const attitude = fromAxisAngle([1, 0, 0], -phi);
++  const bodyRates = rotateInverse(attitude, [0, Omega, 0]);
++  const thrust = (still.mass_kg * G0) / Math.cos(phi);
++  const command: Command = { mode: "rates", thrust_N: thrust, rates: bodyRates };
++
++  /** Rotor speeds that hold the turn: the thrust, and the torque a steady rotation of this body needs. */
++  function trim(): Rotor4 {
++    const I = still.inertia;
++    const gyro = cross(bodyRates, [I[0] * bodyRates[0], I[1] * bodyRates[1], I[2] * bodyRates[2]]);
++    const t = mix(still, thrust, gyro);
++    return t.map((x) => Math.sqrt(x / (SPIKE_DESIGN.propeller.ct * RHO0 * SPIKE_DESIGN.propeller.diameter_m ** 4))) as unknown as Rotor4;
++  }
++
++  const start = (): DroneState => ({ ...restState([0, 100, 0]), velocity: [V, 0, 0], attitude, bodyRates, rotorSpeeds: trim() });
++  const exact = (t: number): V3 => [R * Math.sin(Omega * t), 100, -R + R * Math.cos(Omega * t)];
++  const energy = (s: DroneState): number => {
++    const I = still.inertia;
++    const w = s.bodyRates;
++    return still.mass_kg * (0.5 * dot(s.velocity, s.velocity) + G0 * s.position[1]) + 0.5 * (I[0] * w[0] * w[0] + I[1] * w[1] * w[1] + I[2] * w[2] * w[2]);
++  };
++
++  it("flies the circle of the closed form for 60 s, nine turns, to within a micrometre-scale error", () => {
++    let worst = 0;
++    let worstQ = 0;
++    let worstE = 0;
++    const s0 = start();
++    const e0 = energy(s0);
++    const end = run(still, s0, () => command, 60, UNIFORM, DT, (s) => {
++      const p = exact(s.t);
++      worst = Math.max(worst, norm([s.position[0] - p[0], s.position[1] - p[1], s.position[2] - p[2]]));
++      worstQ = Math.max(worstQ, Math.abs(qnorm(s.attitude) - 1));
++      worstE = Math.max(worstE, Math.abs(energy(s) - e0) / e0);
++    });
++    report("check 4: radius m", R, "turn rate rad/s", Omega, "turns in 60 s", (Omega * 60) / (2 * Math.PI), "load factor", 1 / Math.cos(phi));
++    report("check 4: largest distance from the exact circle, m", worst, "height change m", end.position[1] - 100, "speed change m/s", norm(end.velocity) - V);
++    report("check 4: largest |q| - 1", worstQ, "largest relative change of the mechanical energy", worstE);
++    expect(worst).toBeLessThan(1e-6);
++    expect(Math.abs(end.position[1] - 100)).toBeLessThan(1e-6);
++    expect(Math.abs(norm(end.velocity) - V)).toBeLessThan(1e-6);
++    expect(worstQ).toBeLessThan(1e-12);
++    expect(worstE).toBeLessThan(1e-9);
++  });
++
++  it("converges with the fourth power of the step", () => {
++    const at = (dt: number): V3 => run(still, start(), () => command, 20, UNIFORM, dt).position;
++    const err = (dt: number): number => {
++      const p = at(dt);
++      const x = exact(20);
++      return norm([p[0] - x[0], p[1] - x[1], p[2] - x[2]]);
++    };
++    const coarse = err(4 * DT);
++    const mid = err(2 * DT);
++    const order = Math.log2(coarse / mid);
++    report("check 4: error after 20 s at 4 DT", coarse, "at 2 DT", mid, "at DT", err(DT), "observed order", order);
++    expect(order).toBeGreaterThan(3.5);
++    expect(order).toBeLessThan(4.5);
++  });
++
++  it("stays bounded for 5 minutes of a hard closed-loop turn with drag, wind and the full model", () => {
++    const windy: Environment = { ...STANDARD, wind: [3, 0, -2] };
++    let heading = 0;
++    let maxQ = 0;
++    let minH = Number.POSITIVE_INFINITY;
++    let maxH = Number.NEGATIVE_INFINITY;
++    let finite = true;
++    const sticks = { climb: 0, yaw: 0.8, forward: 1, right: 0.6 };
++    const big = makeDrone({ ...SPIKE_DESIGN, battery: { ...SPIKE_DESIGN.battery, capacity_Ah: 2.2 } });
++    const end = run(big, { ...restState([0, 120, 0]), rotorSpeeds: all4(hoverSpeed(big, RHO0)) }, (s) => {
++      heading = nextHeading(heading, sticks, DT);
++      return assistedCommand(s, big, heading, sticks, windy);
++    }, 300, windy, DT, (s) => {
++      maxQ = Math.max(maxQ, Math.abs(qnorm(s.attitude) - 1));
++      minH = Math.min(minH, s.position[1]);
++      maxH = Math.max(maxH, s.position[1]);
++      finite &&= [...s.position, ...s.velocity, ...s.attitude, ...s.bodyRates, ...s.rotorSpeeds, s.energyUsed_J].every(Number.isFinite);
++    });
++    const o = observe(end, big, windy);
++    report("check 4: closed-loop turn, 300 s: height between", minH, "and", maxH, "m; final speed m/s", o.speed_m_s, "tilt deg", Math.acos(o.up[1]) / DEG, "battery left", o.batteryFraction, "largest |q| - 1", maxQ);
++    expect(finite).toBe(true);
++    expect(maxQ).toBeLessThan(1e-12);
++    expect(end.batteryEmptyAt).toBeNull();
++    // The assisted mode holds the height while it turns; a few metres of sag at the start of the turn is its own error, not the integrator's.
++    expect(maxH - minH).toBeLessThan(10);
++    expect(o.speed_m_s).toBeGreaterThan(5);
++    expect(o.speed_m_s).toBeLessThan(figures(big, RHO0).topSpeedStaticBound_m_s);
++  });
++});
++
++describe("check 5: free rotation conserves what it must", () => {
++  it("keeps the angular momentum in world axes and the rotational energy of a tumbling, unpowered body", () => {
++    // An asymmetric body, so the rotation is not a simple spin (Euler's equations with three different moments).
++    const lopsided: Drone = { ...drone, inertia: [0.0002, 0.0005, 0.00035] };
++    const start: DroneState = { ...restState([0, 5000, 0]), bodyRates: [6, 0.3, 9] };
++    const L = (s: DroneState): V3 => rotate(s.attitude, [lopsided.inertia[0] * s.bodyRates[0], lopsided.inertia[1] * s.bodyRates[1], lopsided.inertia[2] * s.bodyRates[2]]);
++    const T = (s: DroneState): number => 0.5 * (lopsided.inertia[0] * s.bodyRates[0] ** 2 + lopsided.inertia[1] * s.bodyRates[1] ** 2 + lopsided.inertia[2] * s.bodyRates[2] ** 2);
++    const L0 = L(start);
++    const T0 = T(start);
++    const seconds = 10;
++    const tumble = (dt: number): { worstL: number; worstT: number; swing: number } => {
++      let worstL = 0;
++      let worstT = 0;
++      let swing = 0;
++      run(lopsided, start, () => ({ mode: "rotors", speeds: [0, 0, 0, 0] }), seconds, UNIFORM, dt, (s) => {
++        const l = L(s);
++        worstL = Math.max(worstL, norm([l[0] - L0[0], l[1] - L0[1], l[2] - L0[2]]) / norm(L0));
++        worstT = Math.max(worstT, Math.abs(T(s) - T0) / T0);
++        swing = Math.max(swing, Math.abs(s.bodyRates[1] - 0.3));
++      });
++      return { worstL, worstT, swing };
++    };
++    const fine = tumble(DT);
++    const coarse = tumble(2 * DT);
++    // post hoc, 10 December 2026: the first run measured 1.98e-6 against a limit of 1e-6 that had
++    // been written as a round number, without the order of the method behind it. The limit is now
++    // that order: a fourth-order step turning at `rate` rad/s leaves about (rate dt)^4 / 120 per
++    // radian turned, so over `seconds` at most (rate dt)^4 rate seconds / 120. And the claim that
++    // matters is checked on its own: halving the step divides the error by about 16.
++    const rate = norm(start.bodyRates);
++    const bound = ((rate * DT) ** 4 * rate * seconds) / 120;
++    const order = Math.log2(coarse.worstL / fine.worstL);
++    report("check 5: largest relative change of the angular momentum in 10 s", fine.worstL, "bound from the order of the method", bound, "with twice the step", coarse.worstL, "observed order", order);
++    report("check 5: largest relative change of the rotational energy", fine.worstT, "largest swing of the rate about the body's Y axis, rad/s", fine.swing, "tumble rate rad/s", rate);
++    expect(fine.worstL).toBeLessThan(bound);
++    expect(fine.worstT).toBeLessThan(bound);
++    expect(order).toBeGreaterThan(3.5);
++    expect(order).toBeLessThan(4.5);
++    // The motion is a real tumble, not a steady spin.
++    expect(fine.swing).toBeGreaterThan(1);
++  });
++
++  it("is a pure function: the same inputs give the same state, bit for bit", () => {
++    const start: DroneState = { ...restState([0, 30, 0]), rotorSpeeds: all4(hoverSpeed(drone, RHO0)) };
++    const cmd = assistedCommand(start, drone, 0.3, { climb: 0.5, yaw: -0.2, forward: 0.7, right: -0.4 });
++    expect(step(start, cmd, drone)).toEqual(step(start, cmd, drone));
++    expect(Object.is(step(start, cmd, drone).position[0], step(start, cmd, drone).position[0])).toBe(true);
++  });
++});
++
++describe("check 6: the controller's signs and limits", () => {
++  it("mixes a thrust and a torque into four thrusts that give them back", () => {
++    const t = mix(drone, 2.0, [0.004, -0.001, 0.006]);
++    const arm = torqueArm_m(SPIKE_DESIGN.propeller);
++    const total = t[0] + t[1] + t[2] + t[3];
++    const tx = -drone.rotors.reduce((a, r, i) => a + r.position[2] * t[i]!, 0);
++    const ty = drone.rotors.reduce((a, r, i) => a + r.spin * arm * t[i]!, 0);
++    const tz = drone.rotors.reduce((a, r, i) => a + r.position[0] * t[i]!, 0);
++    expect(total).toBeCloseTo(2.0, 12);
++    expect(tx).toBeCloseTo(0.004, 12);
++    expect(ty).toBeCloseTo(-0.001, 12);
++    expect(tz).toBeCloseTo(0.006, 12);
++  });
++
++  it("flies forward with the forward stick, right with the right stick, and turns right with the yaw stick", () => {
++    const hover: DroneState = { ...restState([0, 50, 0]), rotorSpeeds: all4(hoverSpeed(drone, RHO0)) };
++    const fly = (sticks: { climb: number; yaw: number; forward: number; right: number }): DroneState => {
++      let heading = 0;
++      return run(drone, hover, (s) => {
++        heading = nextHeading(heading, sticks, DT);
++        return assistedCommand(s, drone, heading, sticks, UNIFORM);
++      }, 3);
++    };
++    const fwd = fly({ climb: 0, yaw: 0, forward: 1, right: 0 });
++    const right = fly({ climb: 0, yaw: 0, forward: 0, right: 1 });
++    const up = fly({ climb: 1, yaw: 0, forward: 0, right: 0 });
++    const yaw = fly({ climb: 0, yaw: 1, forward: 0, right: 0 });
++    report("check 6: after 3 s: forward stick x m", fwd.position[0], "right stick z m", right.position[2], "climb stick y m", up.position[1] - 50, "yaw stick: nose points to", observe(yaw, drone).forward);
++    expect(fwd.position[0]).toBeGreaterThan(5);
++    expect(Math.abs(fwd.position[2])).toBeLessThan(1e-6);
++    expect(right.position[2]).toBeGreaterThan(5);
++    expect(up.position[1] - 50).toBeGreaterThan(5);
++    // Nose down is a negative rotation about +Z: the nose's world direction has a negative Y.
++    expect(observe(fwd, drone).forward[1]).toBeLessThan(-0.3);
++    // Three seconds of full right yaw at 120 deg/s: a full turn, back to the start heading.
++    expect(Math.abs(rotate(attitudeFor(-2 * Math.PI, 0, 0), [1, 0, 0])[0] - 1)).toBeLessThan(1e-12);
++    expect(observe(yaw, drone).forward[0]).toBeGreaterThan(0.95);
++    // And the turn is to the right: after half a second the nose has swung towards +Z.
++    let heading = 0;
++    const early = run(drone, hover, (s) => {
++      heading = nextHeading(heading, { climb: 0, yaw: 1, forward: 0, right: 0 }, DT);
++      return assistedCommand(s, drone, heading, { climb: 0, yaw: 1, forward: 0, right: 0 }, UNIFORM);
++    }, 0.5);
++    report("check 6: half a second of right yaw: nose points to", observe(early, drone).forward);
++    expect(observe(early, drone).forward[2]).toBeGreaterThan(0.5);
++  });
++
++  it("never asks a rotor for more than the motor and the battery can give", () => {
++    const nMax = maxSpeed(SPIKE_DESIGN.motor, SPIKE_DESIGN.propeller, RHO0, SPIKE_DESIGN.battery.voltage_V);
++    const at = motorAt(SPIKE_DESIGN.motor, SPIKE_DESIGN.propeller, RHO0, nMax);
++    report("check 6: largest rotor speed rpm", nMax * 60, "needs V", at.voltage_V, "of", SPIKE_DESIGN.battery.voltage_V, "and A", at.current_A, "of", SPIKE_DESIGN.motor.maxCurrent_A, "inside the measured run:", inMeasuredRange(SPIKE_DESIGN.propeller, nMax));
++    expect(at.voltage_V).toBeLessThanOrEqual(SPIKE_DESIGN.battery.voltage_V * (1 + 1e-12));
++    expect(at.current_A).toBeLessThanOrEqual(SPIKE_DESIGN.motor.maxCurrent_A * (1 + 1e-12));
++    let worst = 0;
++    run(drone, restState([0, 50, 0]), (s) => assistedCommand(s, drone, 0, { climb: 1, yaw: 1, forward: 1, right: 1 }, UNIFORM), 5, UNIFORM, DT, (s) => {
++      worst = Math.max(worst, ...s.rotorSpeeds);
++    });
++    expect(worst).toBeLessThanOrEqual(nMax * (1 + 1e-12));
++    expect(scale([1, 2, 3], 2)).toEqual([2, 4, 6]);
++  });
++});
