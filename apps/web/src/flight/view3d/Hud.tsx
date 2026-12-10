@@ -13,7 +13,7 @@ import { t, type Lang, type StringKey } from "../strings.ts";
  * Every figure comes from `observe`, and each symbol from a variable of the
  * model: the horizon line and the path marker from where the level direction
  * and the direction of flight fall on the screen; the arrows from the four
- * forces and their sum; the cone from asin(1 / M).
+ * forces and their sum. The Mach cone is a surface of the scene (machCone.ts).
  */
 
 /** A point of the picture, in pixels from its top left. */
@@ -29,6 +29,8 @@ export interface ArrowPx {
 
 export interface HudFrame {
   readonly obs: Observation;
+  /** The title of the failure the flight ended in; null while it flies (and after a landing). The figures then belong to that moment, and say so. */
+  readonly ended: StringKey | null;
   readonly throttle: number;
   readonly toRunway_m: number;
   readonly width: number;
@@ -37,8 +39,8 @@ export interface HudFrame {
   readonly horizon: Px | null;
   /** Where the direction of flight falls */
   readonly marker: Px | null;
-  /** The forces layer: the four forces, their sum and, above Mach 1, the cone as lines */
-  readonly forces: { readonly lift: ArrowPx; readonly drag: ArrowPx; readonly thrust: ArrowPx; readonly weight: ArrowPx; readonly sum: ArrowPx; readonly cone: readonly (readonly Px[])[] } | null;
+  /** The forces layer: the four forces and their sum */
+  readonly forces: { readonly lift: ArrowPx; readonly drag: ArrowPx; readonly thrust: ArrowPx; readonly weight: ArrowPx; readonly sum: ArrowPx } | null;
 }
 
 export interface HudHandle {
@@ -97,6 +99,8 @@ export const Hud = forwardRef<HudHandle, { lang: Lang }>(function Hud({ lang }, 
       update(f) {
         const L = langRef.current;
         const o = f.obs;
+        attr("hud", "data-ended", f.ended ? "1" : "0");
+        text("endedTitle", f.ended ? t(L, f.ended) : "");
         text("speed", t(L, "speedKmh", { v: fmt.kmh(o.speed_m_s) }));
         text("mach", t(L, "figureMach", { m: fmt.mach(o.mach) }));
         text("height", t(L, "heightValue", { h: fmt.metres(o.height_m) }));
@@ -112,10 +116,10 @@ export const Hud = forwardRef<HudHandle, { lang: Lang }>(function Hud({ lang }, 
           text(`status-${k}`, t(L, EVIDENCE_KEY[o.evidence[k]]));
           attr(`status-${k}`, "data-evidence", o.evidence[k]);
         }
-        attr("nearStall", "data-on", o.warnings.nearStall ? "1" : "0");
-        attr("wingLimit", "data-on", o.warnings.wingLimit ? "1" : "0");
+        attr("nearStall", "data-on", !f.ended && o.warnings.nearStall ? "1" : "0");
+        attr("wingLimit", "data-on", !f.ended && o.warnings.wingLimit ? "1" : "0");
         text("engineLimit", o.warnings.engineLimits.map((l) => t(L, "engineLimit", { limit: l.id })).join(" · "));
-        attr("engineLimit", "data-on", o.warnings.engineLimits.length ? "1" : "0");
+        attr("engineLimit", "data-on", !f.ended && o.warnings.engineLimits.length ? "1" : "0");
 
         attr("symbols", "viewBox", `0 0 ${f.width.toFixed(0)} ${f.height.toFixed(0)}`);
         const half = Math.min(0.11 * f.width, 190);
@@ -127,7 +131,6 @@ export const Hud = forwardRef<HudHandle, { lang: Lang }>(function Hud({ lang }, 
             f.marker ? `M${n(f.marker.x - 22)},${n(f.marker.y)}h14m16,0h14M${n(f.marker.x)},${n(f.marker.y - 8)}v-9M${n(f.marker.x + 8)},${n(f.marker.y)}a8,8 0 1,0 -16,0a8,8 0 1,0 16,0` : "",
           );
           for (const k of ARROWS) attr(`arrow-${k}-${layer}`, "d", f.forces ? arrowPath(f.forces[k]) : "");
-          attr(`cone-${layer}`, "d", f.forces ? f.forces.cone.map((line) => line.map((p, i) => `${i ? "L" : "M"}${n(p.x)},${n(p.y)}`).join("")).join("") : "");
         }
         for (const k of ARROWS) {
           const a = f.forces?.[k];
@@ -145,11 +148,10 @@ export const Hud = forwardRef<HudHandle, { lang: Lang }>(function Hud({ lang }, 
   );
 
   return (
-    <div className="flight-hud">
+    <div className="flight-hud" ref={keep("hud") as (e: HTMLDivElement | null) => void} data-ended="0">
       <svg ref={keep("symbols") as (e: SVGSVGElement | null) => void} className="flight-hud-symbols" aria-hidden="true" preserveAspectRatio="none">
         {(["edge", "ink"] as const).map((layer) => (
           <g key={layer} className={`flight-hud-${layer}`}>
-            <path ref={keep(`cone-${layer}`)} className="flight-hud-cone" />
             <path ref={keep(`horizon-${layer}`)} />
             <path ref={keep(`marker-${layer}`)} />
             {ARROWS.map((k) => (
@@ -164,12 +166,17 @@ export const Hud = forwardRef<HudHandle, { lang: Lang }>(function Hud({ lang }, 
         ))}
       </svg>
 
+      <p ref={keep("endedTitle") as (e: HTMLParagraphElement | null) => void} className="flight-hud-ended-title" role="status" />
       <div className="flight-hud-corner flight-hud-tl">
+        <span className="flight-hud-ended">{t(lang, "atFailure")}</span>
         <span className="flight-hud-name">{t(lang, "speedLabel")}</span>
         <strong ref={keep("speed")} className="flight-hud-big flight-num" />
         <span ref={keep("mach")} className="flight-hud-value flight-num" />
       </div>
       <div className="flight-hud-corner flight-hud-tr">
+        <span className="flight-hud-ended" aria-hidden="true">
+          {t(lang, "atFailure")}
+        </span>
         <span className="flight-hud-name">{t(lang, "heightLabel")}</span>
         <strong ref={keep("height")} className="flight-hud-big flight-num" />
         <span ref={keep("runwayName")} className="flight-hud-name" />
@@ -180,6 +187,9 @@ export const Hud = forwardRef<HudHandle, { lang: Lang }>(function Hud({ lang }, 
           <div ref={keep("throttleFill") as (e: HTMLDivElement | null) => void} />
         </div>
         <div className="flight-hud-stack">
+          <span className="flight-hud-ended" aria-hidden="true">
+            {t(lang, "atFailure")}
+          </span>
           <span className="flight-hud-name">{t(lang, "throttle")}</span>
           <span ref={keep("throttle")} className="flight-hud-value flight-num" />
           <span className="flight-hud-name">{t(lang, "fuelLabel")}</span>
@@ -187,6 +197,9 @@ export const Hud = forwardRef<HudHandle, { lang: Lang }>(function Hud({ lang }, 
         </div>
       </div>
       <div className="flight-hud-corner flight-hud-br">
+        <span className="flight-hud-ended" aria-hidden="true">
+          {t(lang, "atFailure")}
+        </span>
         <span className="flight-hud-name">{t(lang, "loadLabel")}</span>
         <strong ref={keep("load")} className="flight-hud-value flight-num" />
         <ul className="flight-hud-status" aria-label={t(lang, "statusLabel")}>

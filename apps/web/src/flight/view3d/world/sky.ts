@@ -52,6 +52,7 @@ uniform vec3 uSunDir;
 uniform vec3 uSkyE;      // light the sky gives the ground
 uniform float uHeight;   // height of the eye, m
 uniform float uSunDisc;  // 1 draws the sun's disc
+uniform float uWhiten;   // how much of the sky's colour is taken out (the map the metal reflects)
 ${ATMOSPHERE_GLSL}
 const float SUN_RADIUS = ${SUN_RADIUS};
 
@@ -114,6 +115,9 @@ void main() {
       light = mix(light, light * 0.5 + ice * reaches, a);
     }
   }
+  // What metal mirrors of the sky, with part of its blue taken out, as the ground's light of the sky has it taken out (ground.ts): it stands
+  // for the light scattered many times and thrown back by the valley, which this scene does not compute. Drawing.
+  if (v.y >= -1e-6) light = mix(light, vec3(dot(light, vec3(0.3333))), uWhiten);
   gl_FragColor = vec4(min(light, vec3(6.0e4)), 1.0);
 }
 `;
@@ -128,26 +132,29 @@ export interface Sky {
   dispose(): void;
 }
 
+/** How much of the sky's blue is taken out of what the metal mirrors. Set by eye; see the shader. */
+export const MIRROR_WHITEN = 0.32;
 /** The environment map is remade when the aircraft's height leaves the band it was made for: bands this tall, m. */
 export const ENVIRONMENT_BAND_M = 250;
 
 export function createSky(renderer: WebGLRenderer, sun: V3): Sky {
   const skyE = skyIrradiance(0, sun);
-  const uniforms = (disc: number): ShaderMaterial["uniforms"] => ({
+  const uniforms = (disc: number, whiten: number): ShaderMaterial["uniforms"] => ({
     uSunDir: { value: new Vector3(sun[0], sun[1], sun[2]) },
     uSkyE: { value: new Vector3(skyE[0], skyE[1], skyE[2]) },
     uHeight: { value: 2 },
     uEye: { value: new Vector2() },
     uSunDisc: { value: disc },
+    uWhiten: { value: whiten },
   });
-  const screenMaterial = new ShaderMaterial({ vertexShader: SCREEN_VERTEX, fragmentShader: FRAGMENT, uniforms: uniforms(1), depthTest: false, depthWrite: false });
+  const screenMaterial = new ShaderMaterial({ vertexShader: SCREEN_VERTEX, fragmentShader: FRAGMENT, uniforms: uniforms(1, 0), depthTest: false, depthWrite: false });
   const triangle = new BufferGeometry();
   triangle.setAttribute("position", new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
   const background = new Mesh(triangle, screenMaterial);
   background.frustumCulled = false;
   background.renderOrder = -1000;
 
-  const domeMaterial = new ShaderMaterial({ vertexShader: DOME_VERTEX, fragmentShader: FRAGMENT, uniforms: uniforms(0), side: BackSide, depthTest: false, depthWrite: false });
+  const domeMaterial = new ShaderMaterial({ vertexShader: DOME_VERTEX, fragmentShader: FRAGMENT, uniforms: uniforms(0, MIRROR_WHITEN), side: BackSide, depthTest: false, depthWrite: false });
   const dome = new Mesh(new SphereGeometry(50, 32, 16), domeMaterial);
   const probe = new Scene();
   probe.add(dome);
