@@ -153,8 +153,26 @@ export const DIVE: FlightScript = {
   },
 };
 
+/** A hard landing: the gate-1 aircraft takes off, climbs to a couple of wing spans and is let down on the same runway, nose barely up, without rounding out. */
+export const DROP: FlightScript = {
+  id: "drop",
+  design: GATE1.design,
+  controls: (_step, s, ac) => {
+    if (s.phase === "ground") return { throttle: 1, pitch: s.vx >= estimatedTakeoffSpeed(ac, observe(s, ac).mass_kg) ? stickTo(s.theta, 9 * DEG) : 0, afterburner: false };
+    if (s.records.maxHeight_m < 24) return { throttle: 1, pitch: stickTo(s.theta, 11 * DEG), afterburner: false };
+    return { throttle: 0, pitch: stickTo(s.theta, 1.2 * DEG), afterburner: false };
+  },
+};
+
+/** A wing failure: the gate-1 script flies to just above Mach 1, and then the stick comes all the way back. */
+export const SNAP: FlightScript = {
+  id: "snap",
+  design: GATE1.design,
+  controls: (step, s, ac) => (step * DT < 58 ? GATE1.controls(step, s, ac) : { throttle: 1, pitch: 1, afterburner: false }),
+};
+
 /** The scripted flights by name, for a landing runway whose threshold is at a distance along the route. */
 export function scripts(landingThreshold_m: number): Record<string, FlightScript> {
   const c = crossing(landingThreshold_m);
-  return { [GATE1.id]: GATE1, [c.id]: c, [CRUISE.id]: CRUISE, [DIVE.id]: DIVE };
+  return { [GATE1.id]: GATE1, [c.id]: c, [CRUISE.id]: CRUISE, [DIVE.id]: DIVE, [DROP.id]: DROP, [SNAP.id]: SNAP };
 }

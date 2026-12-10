@@ -23,14 +23,28 @@ export interface PavedBox {
 
 /**
  * The apron by the first runway, to its left (the side the sun lights), and
- * the two taxiways that join it to the runway. Drawing: the model does not
+ * the two taxiways that join it to the runway (they start well inside it). Drawing: the model does not
  * know them, and an aircraft that comes down on them has not landed.
  */
 export const APRON: PavedBox = { x: [180, 640], z: [-330, -95] };
 export const TAXIWAYS: readonly PavedBox[] = [
-  { x: [215, 238], z: [-95, -RUNWAY_WIDTH_M / 2] },
-  { x: [582, 605], z: [-95, -RUNWAY_WIDTH_M / 2] },
+  { x: [215, 238], z: [-130, -RUNWAY_WIDTH_M / 2] },
+  { x: [582, 605], z: [-130, -RUNWAY_WIDTH_M / 2] },
 ];
+
+/** Concrete in front of the hangars and about the control tower, joined to the apron. Drawing. */
+export const PADS: readonly PavedBox[] = [
+  { x: [472, 528], z: [-341, -328] },
+  { x: [638, 658], z: [-290, -234] },
+  { x: [688, 712], z: [-182, -156] },
+  { x: [632, 692], z: [-173, -166] },
+];
+
+/** Where aircraft are parked on the apron, m along the route; the middle one is the aircraft's in the hangar page. All on one line. */
+export const STANDS = { x: [320, 410, 500], z: -190 } as const;
+/** The painted line along the apron that the taxiways join, m to the right of the axis, and where an aircraft waits before the runway. */
+export const TAXI_LINE_Z = -150;
+export const HOLD_Z = -62;
 
 /** Half the width of the flat valley floor, m, measured from the route's axis. The ranges start beyond it. */
 export const VALLEY_HALF_WIDTH_M = 16384;

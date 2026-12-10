@@ -4,19 +4,32 @@
  * just drawn. Every symbol comes from a variable of the model (brief 008):
  * the horizon line from the level direction, the path marker from the
  * direction of flight, the arrows from the four forces of `observe` and
- * their sum, the cone from asin(1 / M).
+ * their sum. The Mach cone, from asin(1 / M), is a surface of the scene: here
+ * is only where it goes.
  */
 
 import type { Aircraft, FlightState, Observation } from "@jet-workshop/physics/flight";
-import { forceArrow, machConeAngle, machConeLines } from "./effects.ts";
+import { forceArrow, machConeAngle } from "./effects.ts";
 import type { ArrowPx, HudFrame, Px } from "./Hud.tsx";
 import { directionAt, poseOf, type PlanarState, type V3 } from "./pose.ts";
 import type { CameraKind } from "./view.ts";
+import type { ConeFrame } from "./world/machCone.ts";
 
 /** A weight is drawn this long, in body lengths, in the forces layer. */
 export const FORCE_UNIT_L = 0.55;
-/** The Mach cone is drawn this long, in body lengths, with this many lines. */
-export const CONE = { length_L: 2.6, radius_L: 0.95, lines: 12, apexAhead_L: 0.7 } as const;
+/** The Mach cone is drawn no longer and no wider than this, in body lengths; its apex is the nose. */
+export const CONE = { length_L: 2.1, radius_L: 0.9, apexAhead_L: 0.7 } as const;
+
+/** The Mach cone of a frame: none at Mach 1 or below, or with the forces layer off. Its half-angle is asin(1 / M). */
+export function machCone(o: Pick<Observation, "mach" | "gamma">, aircraft: Pick<Aircraft, "bodyLength_m">, drawn: PlanarState, axisHeight_m: number, forces: boolean): ConeFrame | null {
+  const mu = forces ? machConeAngle(o.mach) : null;
+  if (mu === null) return null;
+  const pose = poseOf(drawn);
+  const ahead = CONE.apexAhead_L * aircraft.bodyLength_m;
+  const apex: V3 = [pose.position[0] + pose.up[0] * axisHeight_m + pose.forward[0] * ahead, pose.position[1] + pose.up[1] * axisHeight_m + pose.forward[1] * ahead, pose.position[2]];
+  // Just above Mach 1 the cone is nearly flat: it is drawn shorter, so it stays about the aircraft.
+  return { apex, direction: directionAt(o.gamma), halfAngle: mu, length_m: Math.min(CONE.length_L, CONE.radius_L / Math.tan(mu)) * aircraft.bodyLength_m };
+}
 
 export interface SymbolOptions {
   readonly camera: CameraKind;
@@ -53,35 +66,7 @@ export function symbols(project: Project, s: FlightState, o: Observation, aircra
     const v = o.vectors;
     const [lift, drag, thrust, weight, sum] = [arrow(v.lift), arrow(v.drag), arrow(v.thrust), arrow(v.weight), arrow(v.resultant)];
     if (lift && drag && thrust && weight && sum) {
-      const cone: Px[][] = [];
-      const mu = machConeAngle(o.mach);
-      if (mu !== null) {
-        const pose = poseOf(drawn);
-        const ahead = CONE.apexAhead_L * aircraft.bodyLength_m;
-        const nose: V3 = [centre[0] + pose.forward[0] * ahead, centre[1] + pose.forward[1] * ahead, 0];
-        // Just above Mach 1 the cone is nearly flat: it is drawn shorter, so it stays about the aircraft.
-        const reach = Math.min(CONE.length_L, CONE.radius_L / Math.tan(mu)) * aircraft.bodyLength_m;
-        const lines = machConeLines(nose, directionAt(o.gamma), mu, reach, CONE.lines);
-        const apex = px(nose);
-        // The ring, in the stretches of it that are in front of the camera.
-        let run: Px[] = [];
-        for (const point of lines.ring) {
-          const q = px(point);
-          if (q) run.push(q);
-          else {
-            if (run.length > 1) cone.push(run);
-            run = [];
-          }
-        }
-        if (run.length > 1) cone.push(run);
-        if (apex) {
-          for (const r of lines.rays) {
-            const end = px(r);
-            if (end) cone.push([apex, end]);
-          }
-        }
-      }
-      forces = { lift, drag, thrust, weight, sum, cone };
+      forces = { lift, drag, thrust, weight, sum };
     }
   }
   return { horizon, marker, forces };

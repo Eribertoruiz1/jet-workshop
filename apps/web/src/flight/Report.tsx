@@ -2,7 +2,8 @@ import { flightReport, type Aircraft, type FlightReport, type FlightState } from
 import * as fmt from "./format.ts";
 import { t, type Lang, type StringKey } from "./strings.ts";
 
-const TITLES: Record<FlightReport["outcome"]["kind"], StringKey> = {
+/** The title of each outcome: the report's heading, and the line over the held picture. */
+export const OUTCOME_TITLE: Record<FlightReport["outcome"]["kind"], StringKey> = {
   landed: "titleLanded",
   "no-takeoff": "titleNoTakeoff",
   stall: "titleStall",
@@ -74,7 +75,7 @@ export function Report({ lang, aircraft, end, onAgain, onHangar }: { lang: Lang;
   ];
   return (
     <main className="flight-report">
-      <h2>{t(lang, TITLES[r.outcome.kind])}</h2>
+      <h2>{t(lang, OUTCOME_TITLE[r.outcome.kind])}</h2>
       {reportSentences(lang, r).map((s) => (
         <p key={s} className="flight-report-cause">
           {s}
