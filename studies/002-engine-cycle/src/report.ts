@@ -11,6 +11,8 @@ import {
   MIN_HIT_FRACTION,
   MIN_SCORED_POINTS,
   QUANTITIES,
+  exhaustTemperatureBySpeed,
+  uvalRole,
   type ComparedPoint,
   type J47Comparison,
   type Quantity,
@@ -35,7 +37,9 @@ import {
   J47_REPORT_TEXT,
   J47_TURBINE_OUTLET_LIMIT_F,
   j47NozzleHotArea_m2,
+  j47WindmillingDrag,
   type AnchoredEngine,
+  type WindmillingDrag,
 } from "../../../packages/physics/src/propulsion/j47.ts";
 import type { OperatingPoint } from "../../../packages/physics/src/propulsion/offdesign.ts";
 import { standardAtmosphere } from "./isa.ts";
@@ -340,6 +344,72 @@ export function exhaustTemperatureTable(comparison: J47Comparison): string {
   );
 }
 
+/** At each measured shaft speed with enough scored runs: how far the exhaust temperature moves with the flight condition. */
+export function exhaustAtSpeedTable(comparison: J47Comparison): string {
+  const rows = exhaustTemperatureBySpeed(comparison).map((group) => [
+    String(group.speed_rpm),
+    String(group.points),
+    `${group.lowestAltitude_ft} a ${group.highestAltitude_ft}`,
+    `${fmt(group.measuredMin_K, 0)} a ${fmt(group.measuredMax_K, 0)}`,
+    fmt(group.measuredMax_K - group.measuredMin_K, 0),
+    `${fmt(group.modelMin_K, 0)} a ${fmt(group.modelMax_K, 0)}`,
+    fmt(group.modelMax_K - group.modelMin_K, 0),
+  ]);
+  return table(
+    [
+      "rpm medidas",
+      "Corridas puntuadas",
+      "Altitud, pies",
+      "Medida, K",
+      "Recorrido de la medida, K",
+      "Modelo, K",
+      "Recorrido del modelo, K",
+    ],
+    rows,
+  );
+}
+
+/** The windmilling drag the report gives, in its own terms, against the model at the same two airspeeds. */
+export function windmillingDragRows(): readonly { readonly model: WindmillingDrag; readonly report_percent: number }[] {
+  const altitude_m = J47_REPORT_TEXT.windmillingAltitude_ft * 0.3048;
+  const ambient = standardAtmosphere(altitude_m);
+  const pairs = [
+    [J47_REPORT_TEXT.windmillingAirspeedLow_mph, J47_REPORT_TEXT.windmillingDragAt200mph_percent],
+    [J47_REPORT_TEXT.windmillingAirspeedHigh_mph, J47_REPORT_TEXT.windmillingDragAt650mph_percent],
+  ] as const;
+  return pairs.map(([mph, report_percent]) => {
+    const model = j47WindmillingDrag(ambient, mph);
+    if (!model) throw new Error(`the model has no running point at ${mph} mph`);
+    return { model, report_percent };
+  });
+}
+
+export function windmillingDragTable(): string {
+  const rows = windmillingDragRows().map(({ model, report_percent }) => [
+    String(model.airspeed_mph),
+    fmt(model.mach, 2),
+    model.windmilling ? "sí" : "no",
+    fmt(-model.idleNetThrust_N / 1000, 2),
+    fmt(model.ratedNetThrust_N / 1000, 2),
+    fmt(model.dragPercent, 1),
+    String(report_percent),
+    signed(model.dragPercent - report_percent, 1),
+  ]);
+  return table(
+    [
+      "Velocidad, mph",
+      "Mach (atmósfera estándar)",
+      "El modelo gira más deprisa de lo pedido",
+      "Resistencia del modelo, kN",
+      `Empuje neto a ${J47_RATED_SPEED_RPM} rpm, kN`,
+      "Resistencia del modelo, % (`computed`)",
+      "Informe, % (`report text`)",
+      "Modelo menos informe, puntos",
+    ],
+    rows,
+  );
+}
+
 /** Which regions a standard-day flight at the nominal altitude and Mach number falls in. */
 export function standardDayTable(regions: readonly J47Region[]): string {
   const rows = regions.map((region) => {
@@ -492,9 +562,11 @@ function extraSnippets(
     const within = points.filter((point) => point.withinFraction && QUANTITIES.every((q) => point.withinFraction?.[q])).length;
     return points.length >= MIN_SCORED_POINTS && within >= MIN_HIT_FRACTION * points.length;
   }).length;
-  const hitsEqualPlain = QUANTITIES.every(
-    (q) => scored.filter((point) => point.hit?.[q]).length === scored.filter((point) => point.withinFraction?.[q]).length,
-  );
+  const role = uvalRole(scored);
+  const exhaustGroups = exhaustTemperatureBySpeed(comparison);
+  const widestModel = Math.max(...exhaustGroups.map((g) => g.modelMax_K - g.modelMin_K));
+  const widestMeasured = Math.max(...exhaustGroups.map((g) => g.measuredMax_K - g.measuredMin_K));
+  const windmill = windmillingDragRows();
   return {
     exhaustLimit_F: String(J47_TURBINE_OUTLET_LIMIT_F),
     exhaustMeasuredOverLimit: String(measuredOver.length),
@@ -515,9 +587,22 @@ function extraSnippets(
     nominalSfc: fmt(nominalSfc, 2),
     seaLevelSfcOverPercent: fmt(100 * (modelSfc / nominalSfc - 1), 0),
     matchedRegionHits: String(matchedRegionHits),
-    uvalRole: hitsEqualPlain
-      ? "`u_val` queda por debajo del umbral en todos los puntos, así que no decide ningún acierto: los que aciertan son los que están dentro del umbral a secas"
-      : "`u_val` supera el umbral en algunos puntos y decide parte de los aciertos",
+    uvalRole:
+      role.aboveThreshold === 0
+        ? `\`u_val\` queda por debajo del umbral en cada uno de los ${role.checked} pares de punto y magnitud, comprobado uno a uno, así que no decide ningún acierto: los que aciertan son los que están dentro del umbral a secas`
+        : `\`u_val\` supera el umbral en ${role.aboveThreshold} de los ${role.checked} pares de punto y magnitud, comprobado uno a uno, y cambia el veredicto en ${role.verdictsChanged}`,
+    exhaustWidestModel_K: fmt(widestModel, 0),
+    exhaustWidestMeasured_K: fmt(widestMeasured, 0),
+    windmillingAltitude_ft: String(J47_REPORT_TEXT.windmillingAltitude_ft),
+    windmillingModelLow: fmt(windmill[0]?.model.dragPercent ?? Number.NaN, 1),
+    windmillingModelHigh: fmt(windmill[1]?.model.dragPercent ?? Number.NaN, 1),
+    windmillingNote: windmill
+      .map(({ model, report_percent }) =>
+        model.windmilling
+          ? `A ${model.airspeed_mph} mph el modelo gira en molinete y da un ${fmt(model.dragPercent, 1)} % frente al ${report_percent} % del informe`
+          : `A ${model.airspeed_mph} mph el modelo no gira en molinete: a las vueltas de ralentí pedidas aún encuentra equilibrio, y da un ${fmt(model.dragPercent, 1)} % frente al ${report_percent} % del informe`,
+      )
+      .join(". "),
     windmillingLow: String(J47_REPORT_TEXT.windmillingDragAt200mph_percent),
     windmillingHigh: String(J47_REPORT_TEXT.windmillingDragAt650mph_percent),
   };

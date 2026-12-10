@@ -110,7 +110,7 @@ Lo que el taller toma de aquí:
 - `u_D`: 1.5 % del gasto de aire (`report text`: tres métodos coincidieron dentro de un 3 %, RM E9G09, p. 14; se toma la mitad); 1.5 % del empuje del chorro y 2.0 % del gasto de combustible, estimación propia. El empuje neto compone el del chorro con el del gasto de aire, por la resistencia de entrada.
 - `u_input`: lo que cambia cada salida al mover cada valor del ancla dentro de su incertidumbre. Mediana de `u_val`: 3.3 % en empuje, 2.9 % en combustible y 2.2 % en aire.
 - `u_num`: como mucho 2e-10 % del empuje. No pesa.
-- `u_val` queda por debajo del umbral en todos los puntos, así que no decide ningún acierto: los que aciertan son los que están dentro del umbral a secas.
+- `u_val` queda por debajo del umbral en cada uno de los 129 pares de punto y magnitud, comprobado uno a uno, así que no decide ningún acierto: los que aciertan son los que están dentro del umbral a secas.
 
 **Cuánto pesa el coeficiente de la tobera** (`computed`). El empuje del chorro es proporcional a él, y el neto es el del chorro menos la resistencia de entrada. Un punto de coeficiente mueve el empuje neto entre un 1.12 % y un 2.01 % según la corrida, con mediana de 1.36 %; pesa más cuanto mayor es el Mach. El modelo usa un solo valor, 0.997, el del ancla.
 
@@ -246,7 +246,15 @@ El límite del J47 se fijó en la temperatura de salida de la turbina: 1275 °F 
 | 45000-0.53 | 3 | -78 | -100 | 1 | 0 |
 | 50000-0.21 | 2 | -120 | -137 | 1 | 0 |
 
-- **El modelo no reproduce cómo sube esa temperatura con la altura.** A vueltas fijas, la temperatura del modelo casi no depende de la condición de vuelo. La del motor real sube mucho en altura: las diferencias van de -137 K a +21 K.
+- **El modelo no reproduce cómo sube esa temperatura con la altura.** A vueltas fijas, la temperatura del modelo apenas se mueve con la condición de vuelo: como mucho 39 K entre todas las corridas puntuadas a unas mismas vueltas. La medida se mueve hasta 157 K, y sube con la altura. Las diferencias entre modelo y medida van de -137 K a +21 K. La tabla agrupa las corridas puntuadas por sus vueltas medidas, las que tienen al menos tres:
+
+| rpm medidas | Corridas puntuadas | Altitud, pies | Medida, K | Recorrido de la medida, K | Modelo, K | Recorrido del modelo, K |
+| --- | --- | --- | --- | --- | --- | --- |
+| 6993 | 14 | 5000 a 50000 | 754 a 863 | 109 | 754 a 793 | 39 |
+| 7500 | 13 | 5000 a 50000 | 850 a 1007 | 157 | 870 a 876 | 6 |
+| 7692 | 10 | 5000 a 45000 | 897 a 1017 | 120 | 916 a 918 | 1 |
+| 7895 | 5 | 15000 a 25000 | 945 a 989 | 44 | 966 a 967 | 0 |
+
 - **Consecuencia para el límite.** El motor real pasó de sus 1275 °F en 9 de las corridas puntuadas. En 6 de ellas el modelo queda por debajo del límite. El motor v0 avisa de la turbina cuando se sube la temperatura de diseño, que es lo que pide la prueba de aceptación del brief, pero **no avisa de lo que le pasaba al J47 de verdad: llegar al límite a menos vueltas cuanto más alto volaba.**
 
 **Lo que este borrador no puede decir (juicio).** Con una sola corrida de las tablas de componentes no se puede repartir el error entre el compresor, la turbina y la ley de vueltas. Hace falta transcribir esas tablas corrida a corrida, que es trabajo de la compuerta 3, y con ellas se medirá cada supuesto por separado.
@@ -275,7 +283,14 @@ El límite del J47 se fijó en la temperatura de salida de la turbina: 1275 °F 
 
 - **El despegue no cae en ninguna región:** el túnel no ensayó por debajo de 5000 pies ni de Mach 0.21.
 - **El J47 calculado va por encima de su propio límite a fondo.** A nivel del mar tiene 1150.3 K a la entrada de la turbina, 5.1 K más que el límite de 1145.2 K. Con la regla de daño v0, que es `estimated`, se rompe a unos 10 minutos de gas a fondo. Viene del ancla: el motor ensayado iba a 1280 °F a la salida de la turbina, por encima de los 1275 °F del texto del informe.
-- **Al cerrar gas en vuelo el motor pasa a molinete.** Por debajo de cierto régimen la presión dinámica sola lo movería más deprisa de lo que se pide, y no hay equilibrio. El motor v0 da ahí una resistencia pequeña y continua con casi nada de combustible: es `estimated` y no usa la medida del informe, que cifra la resistencia en molinete a 25 000 pies entre un 2 % y un 15 % del empuje disponible (RM E9G09, p. 3).
+- **Al cerrar gas en vuelo el motor pasa a molinete.** Por debajo de cierto régimen, con la cámara al mínimo, la tobera dejaría pasar más gasto del que deja la turbina: la presión dinámica sola movería el motor más deprisa de lo que se pide. El motor v0 gira entonces a la velocidad a la que la cámara al mínimo equilibra las dos áreas, sea cual sea la velocidad pedida por debajo, y el empuje y el combustible no cambian hasta que el mando pide más. Es `estimated`. No es el mismo estado que midió el informe: allí el motor tenía el combustible cortado; aquí arde lo mínimo. Aun así son las únicas cifras del informe con las que contrastarlo. A 25000 pies, en atmósfera estándar:
+
+| Velocidad, mph | Mach (atmósfera estándar) | El modelo gira más deprisa de lo pedido | Resistencia del modelo, kN | Empuje neto a 7900 rpm, kN | Resistencia del modelo, % (`computed`) | Informe, % (`report text`) | Modelo menos informe, puntos |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 200 | 0.29 | no | 0.02 | 12.28 | 0.2 | 2 | -1.8 |
+| 650 | 0.94 | sí | 1.82 | 13.60 | 13.4 | 15 | -1.6 |
+
+  A 200 mph el modelo no gira en molinete: a las vueltas de ralentí pedidas aún encuentra equilibrio, y da un 0.2 % frente al 2 % del informe. A 650 mph el modelo gira en molinete y da un 13.4 % frente al 15 % del informe (RM E9G09, p. 3). No es una comparación puntuada ni prerregistrada, y las figuras 8 y 9 del informe, con la medida completa, siguen sin digitalizar.
 - **Qué da el motor v0** con las decisiones del J47: 24.1 kN (5426 lbf) parado a nivel del mar; límite de temperatura de entrada a la turbina de 1145 K; ralentí al 26 % de las vueltas.
 
 ## 8. Fórmulas sin verificar y límites del modelo

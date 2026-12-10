@@ -68,3 +68,15 @@
 | 45000-0.21 | 2 | -102 | -126 | 1 | 0 |
 | 45000-0.53 | 3 | -78 | -100 | 1 | 0 |
 | 50000-0.21 | 2 | -120 | -137 | 1 | 0 |
+
+| rpm medidas | Corridas puntuadas | Altitud, pies | Medida, K | Recorrido de la medida, K | Modelo, K | Recorrido del modelo, K |
+| --- | --- | --- | --- | --- | --- | --- |
+| 6993 | 14 | 5000 a 50000 | 754 a 863 | 109 | 754 a 793 | 39 |
+| 7500 | 13 | 5000 a 50000 | 850 a 1007 | 157 | 870 a 876 | 6 |
+| 7692 | 10 | 5000 a 45000 | 897 a 1017 | 120 | 916 a 918 | 1 |
+| 7895 | 5 | 15000 a 25000 | 945 a 989 | 44 | 966 a 967 | 0 |
+
+| Velocidad, mph | Mach (atmósfera estándar) | El modelo gira más deprisa de lo pedido | Resistencia del modelo, kN | Empuje neto a 7900 rpm, kN | Resistencia del modelo, % (`computed`) | Informe, % (`report text`) | Modelo menos informe, puntos |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 200 | 0.29 | no | 0.02 | 12.28 | 0.2 | 2 | -1.8 |
+| 650 | 0.94 | sí | 1.82 | 13.60 | 13.4 | 15 | -1.6 |

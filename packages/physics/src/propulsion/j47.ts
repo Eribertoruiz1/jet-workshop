@@ -14,7 +14,8 @@
  * tomadas al leer los informes, antes de calcular".
  */
 
-import { combustionGas, temperatureFromEnthalpy, type GasModel } from "./gas.ts";
+import { flightInlet } from "./engine.ts";
+import { combustionGas, gamma, temperatureFromEnthalpy, type GasModel } from "./gas.ts";
 import { buildHardware, solveOperatingPoint, type EngineHardware, type OperatingPoint, type Technology } from "./offdesign.ts";
 import type { CyclePoint } from "./cycle.ts";
 import {
@@ -22,6 +23,7 @@ import {
   lbPerHourToKgPerSecond,
   lbPerSecondToKgPerSecond,
   lbfToNewton,
+  milesPerHourToMetresPerSecond,
   psfToPascal,
   rankineToKelvin,
   squareInchesToSquareMetres,
@@ -93,6 +95,10 @@ export const J47_REPORT_TEXT = {
    */
   windmillingDragAt200mph_percent: 2,
   windmillingDragAt650mph_percent: 15,
+  /** The altitude and the two true airspeeds of that same sentence. */
+  windmillingAltitude_ft: 25000,
+  windmillingAirspeedLow_mph: 200,
+  windmillingAirspeedHigh_mph: 650,
 } as const;
 
 /** Sea-level static rating. Report text: RM E9G09, page 3, and RM E9L02, page 3 (fuel). Not used by the model. */
@@ -321,4 +327,58 @@ export function j47AtSeaLevelStatic(engine: AnchoredEngine = j47Engine()): Opera
   });
   if (!solved.ok) throw new RangeError("the anchored J47 has no running point at sea-level static");
   return solved.point;
+}
+
+/** The anchored J47 closed down in flight, against the same engine at rated speed. */
+export interface WindmillingDrag {
+  readonly airspeed_mph: number;
+  readonly mach: number;
+  /** Net thrust asked for the lowest tested speed, N. Negative is drag. */
+  readonly idleNetThrust_N: number;
+  /** Net thrust at rated speed at the same flight condition, N: the "available net thrust" */
+  readonly ratedNetThrust_N: number;
+  /** Drag over available net thrust, percent: the quantity of RM E9G09, page 3 */
+  readonly dragPercent: number;
+  /** Whether ram pressure turns the engine faster than asked */
+  readonly windmilling: boolean;
+}
+
+/**
+ * The quantity the report gives for the windmilling J47 (RM E9G09, page 3), from the model: the drag of
+ * the engine asked for its lowest tested speed, as a percentage of its net thrust at rated speed, at the
+ * same ambient condition and true airspeed. Not like for like, and said so where it is shown: the report's
+ * engine had its fuel off; the model's runs with the burner at its lowest. Null where the model has no
+ * running point. The ambient condition is the caller's: the engine model has no atmosphere.
+ */
+export function j47WindmillingDrag(
+  ambient: { readonly pressure_Pa: number; readonly temperature_K: number },
+  airspeed_mph: number,
+  engine: AnchoredEngine = j47Engine(),
+): WindmillingDrag | null {
+  const gas = engine.gas;
+  const speedOfSound = Math.sqrt(gamma(gas, ambient.temperature_K, 0) * gas.gasConstant(0) * ambient.temperature_K);
+  const mach = milesPerHourToMetresPerSecond(airspeed_mph) / speedOfSound;
+  const inlet = flightInlet(gas, { ambient, mach });
+  if (inlet === null) return null;
+  const rated = j47SpeedFraction(J47_RATED_SPEED_RPM);
+  const at = (speed_rpm: number) =>
+    solveOperatingPoint(engine.hardware, {
+      ambientPressure_Pa: ambient.pressure_Pa,
+      inletTotalPressure_Pa: inlet.totalPressure_Pa,
+      inletTotalTemperature_K: inlet.totalTemperature_K,
+      flightSpeed_m_s: inlet.speed_m_s,
+      speedFraction: j47SpeedFraction(speed_rpm),
+      maxSpeedFraction: rated,
+    });
+  const idle = at(J47_LOWEST_TESTED_SPEED_RPM);
+  const full = at(J47_RATED_SPEED_RPM);
+  if (!idle.ok || !full.ok) return null;
+  return {
+    airspeed_mph,
+    mach,
+    idleNetThrust_N: idle.point.netThrust_N,
+    ratedNetThrust_N: full.point.netThrust_N,
+    dragPercent: (-100 * idle.point.netThrust_N) / full.point.netThrust_N,
+    windmilling: idle.point.windmilling,
+  };
 }

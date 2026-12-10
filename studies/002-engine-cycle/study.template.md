@@ -117,7 +117,10 @@ El límite del J47 se fijó en la temperatura de salida de la turbina: {{n:exhau
 
 {{t:exhaustTemperature}}
 
-- **El modelo no reproduce cómo sube esa temperatura con la altura.** A vueltas fijas, la temperatura del modelo casi no depende de la condición de vuelo. La del motor real sube mucho en altura: las diferencias van de {{n:exhaustWorstLow_K}} K a {{n:exhaustWorstHigh_K}} K.
+- **El modelo no reproduce cómo sube esa temperatura con la altura.** A vueltas fijas, la temperatura del modelo apenas se mueve con la condición de vuelo: como mucho {{n:exhaustWidestModel_K}} K entre todas las corridas puntuadas a unas mismas vueltas. La medida se mueve hasta {{n:exhaustWidestMeasured_K}} K, y sube con la altura. Las diferencias entre modelo y medida van de {{n:exhaustWorstLow_K}} K a {{n:exhaustWorstHigh_K}} K. La tabla agrupa las corridas puntuadas por sus vueltas medidas, las que tienen al menos tres:
+
+{{t:exhaustAtSpeed}}
+
 - **Consecuencia para el límite.** El motor real pasó de sus {{n:exhaustLimit_F}} °F en {{n:exhaustMeasuredOverLimit}} de las corridas puntuadas. En {{n:exhaustModelMissed}} de ellas el modelo queda por debajo del límite. El motor v0 avisa de la turbina cuando se sube la temperatura de diseño, que es lo que pide la prueba de aceptación del brief, pero **no avisa de lo que le pasaba al J47 de verdad: llegar al límite a menos vueltas cuanto más alto volaba.**
 
 **Lo que este borrador no puede decir (juicio).** Con una sola corrida de las tablas de componentes no se puede repartir el error entre el compresor, la turbina y la ley de vueltas. Hace falta transcribir esas tablas corrida a corrida, que es trabajo de la compuerta 3, y con ellas se medirá cada supuesto por separado.
@@ -131,7 +134,11 @@ El límite del J47 se fijó en la temperatura de salida de la turbina: {{n:exhau
 
 - **El despegue no cae en ninguna región:** el túnel no ensayó por debajo de {{n:lowestTestedAltitude_ft}} pies ni de Mach {{n:lowestTestedMach}}.
 - **El J47 calculado va por encima de su propio límite a fondo.** A nivel del mar tiene {{n:j47DesignTurbineInlet_K}} K a la entrada de la turbina, {{n:j47LimitExcess_K}} K más que el límite de {{n:j47LimitExact_K}} K. Con la regla de daño v0, que es `estimated`, se rompe a unos {{n:j47MinutesToFailure}} minutos de gas a fondo. Viene del ancla: el motor ensayado iba a {{n:anchorOutlet_F}} °F a la salida de la turbina, por encima de los {{n:exhaustLimit_F}} °F del texto del informe.
-- **Al cerrar gas en vuelo el motor pasa a molinete.** Por debajo de cierto régimen la presión dinámica sola lo movería más deprisa de lo que se pide, y no hay equilibrio. El motor v0 da ahí una resistencia pequeña y continua con casi nada de combustible: es `estimated` y no usa la medida del informe, que cifra la resistencia en molinete a 25 000 pies entre un {{n:windmillingLow}} % y un {{n:windmillingHigh}} % del empuje disponible (RM E9G09, p. 3).
+- **Al cerrar gas en vuelo el motor pasa a molinete.** Por debajo de cierto régimen, con la cámara al mínimo, la tobera dejaría pasar más gasto del que deja la turbina: la presión dinámica sola movería el motor más deprisa de lo que se pide. El motor v0 gira entonces a la velocidad a la que la cámara al mínimo equilibra las dos áreas, sea cual sea la velocidad pedida por debajo, y el empuje y el combustible no cambian hasta que el mando pide más. Es `estimated`. No es el mismo estado que midió el informe: allí el motor tenía el combustible cortado; aquí arde lo mínimo. Aun así son las únicas cifras del informe con las que contrastarlo. A {{n:windmillingAltitude_ft}} pies, en atmósfera estándar:
+
+{{t:windmillingDrag}}
+
+  {{n:windmillingNote}} (RM E9G09, p. 3). No es una comparación puntuada ni prerregistrada, y las figuras 8 y 9 del informe, con la medida completa, siguen sin digitalizar.
 - **Qué da el motor v0** con las decisiones del J47: {{n:seaLevelThrust_kN}} kN ({{n:seaLevelThrust_lbf}} lbf) parado a nivel del mar; límite de temperatura de entrada a la turbina de {{n:turbineLimit_K}} K; ralentí al {{n:idlePercent}} % de las vueltas.
 
 ## 8. Fórmulas sin verificar y límites del modelo

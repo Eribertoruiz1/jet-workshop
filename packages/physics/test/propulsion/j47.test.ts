@@ -13,6 +13,9 @@ import {
   MIN_SCORED_POINTS,
   QUANTITIES,
   compareJ47,
+  exhaustTemperatureBySpeed,
+  uvalRole,
+  type ComparedPoint,
 } from "../../src/propulsion/j47-comparison.ts";
 import { J47_COMPARED_REGIONS } from "../../src/propulsion/j47-compared-regions.generated.ts";
 import { j47RunToSI, parseJ47Table } from "../../src/propulsion/j47-data.ts";
@@ -30,14 +33,22 @@ import {
   J47_ANCHOR_REPORTED,
   J47_ANCHOR_REPORT_UNITS,
   J47_RATING,
+  J47_REPORT_TEXT,
   j47AnchorState,
   j47AtSeaLevelStatic,
   j47Engine,
   j47NozzleHotArea_m2,
   j47SpeedFraction,
+  j47WindmillingDrag,
 } from "../../src/propulsion/j47.ts";
 import { solveOperatingPoint } from "../../src/propulsion/offdesign.ts";
-import { lbPerSecondToKgPerSecond, lbfToNewton, psfToPascal, rankineToKelvin } from "../../src/propulsion/units.ts";
+import {
+  lbPerSecondToKgPerSecond,
+  lbfToNewton,
+  milesPerHourToMetresPerSecond,
+  psfToPascal,
+  rankineToKelvin,
+} from "../../src/propulsion/units.ts";
 
 const runs = parseJ47Table(tableCsv);
 
@@ -427,5 +438,114 @@ describe("comparison with the J47 tests", () => {
       expect(generated?.compared).toBe(result.compared);
       expect(generated?.hit).toBe(result.hit);
     });
+  });
+});
+
+describe("the exhaust temperature at a fixed speed (review round 2, N6)", () => {
+  const comparison = compareJ47(runs);
+  const groups = exhaustTemperatureBySpeed(comparison);
+
+  it("groups the scored runs by measured speed, only speeds with at least three of them", () => {
+    // The scored runs at 6993, 7500, 7692 and 7895 rpm; 7800 rpm has one run and is left out.
+    expect(groups.map((group) => [group.speed_rpm, group.points])).toEqual([
+      [6993, 14],
+      [7500, 13],
+      [7692, 10],
+      [7895, 5],
+    ]);
+  });
+
+  it("gives, for each speed, the range of the measured and of the model temperature over its flight conditions", () => {
+    for (const group of groups) {
+      const points = comparison.points.filter((point) => point.scored && point.model && point.speed_rpm === group.speed_rpm);
+      const measured = points.map((point) => point.measuredExhaustTemperature_K);
+      const model = points.map((point) => point.modelExhaustTemperature_K ?? Number.NaN);
+      expect(group.measuredMin_K).toBe(Math.min(...measured));
+      expect(group.measuredMax_K).toBe(Math.max(...measured));
+      expect(group.modelMin_K).toBe(Math.min(...model));
+      expect(group.modelMax_K).toBe(Math.max(...model));
+      expect(group.lowestAltitude_ft).toBeLessThan(group.highestAltitude_ft);
+    }
+  });
+});
+
+describe("what u_val decides, checked point by point (review round 2, N7)", () => {
+  const point = (measured: number, model: number, uVal: number): ComparedPoint => {
+    const E = model - measured;
+    const per = <T,>(value: T) => ({ netThrust: value, fuelFlow: value, airflow: value });
+    const threshold = { netThrust: HIT_FRACTION.netThrust, fuelFlow: HIT_FRACTION.fuelFlow, airflow: HIT_FRACTION.airflow };
+    return {
+      run: 0,
+      regionId: "r",
+      speed_rpm: 7500,
+      scored: true,
+      measured: per(measured),
+      model: per(model),
+      measuredExhaustTemperature_K: 900,
+      modelExhaustTemperature_K: 900,
+      thrustCoefficientSensitivity: 1,
+      error: per(E),
+      uD: per(uVal),
+      uInput: per(0),
+      uNum: per(0),
+      uVal: per(uVal),
+      hit: {
+        netThrust: Math.abs(E) <= Math.max(uVal, threshold.netThrust * measured),
+        fuelFlow: Math.abs(E) <= Math.max(uVal, threshold.fuelFlow * measured),
+        airflow: Math.abs(E) <= Math.max(uVal, threshold.airflow * measured),
+      },
+      withinFraction: {
+        netThrust: Math.abs(E) <= threshold.netThrust * measured,
+        fuelFlow: Math.abs(E) <= threshold.fuelFlow * measured,
+        airflow: Math.abs(E) <= threshold.airflow * measured,
+      },
+    };
+  };
+
+  it("counts a u_val above the threshold even where it changes no verdict", () => {
+    // u_val is 8 percent of the measurement, above every threshold, and the error is 20 percent: no hit
+    // with or without u_val. The hit counts agree, but u_val is not below the threshold at that point.
+    const role = uvalRole([point(100, 120, 8), point(100, 101, 1)]);
+    expect(role.checked).toBe(6);
+    expect(role.aboveThreshold).toBe(3);
+    expect(role.verdictsChanged).toBe(0);
+  });
+
+  it("counts the verdicts u_val changes", () => {
+    // Error 7 percent, u_val 8 percent: a hit only because of u_val, in all three quantities.
+    expect(uvalRole([point(100, 107, 8)])).toEqual({ checked: 3, aboveThreshold: 3, verdictsChanged: 3 });
+  });
+
+  it("finds u_val below the threshold at every scored point of the J47 comparison", () => {
+    const scored = compareJ47(runs).points.filter((p) => p.scored && p.model);
+    expect(uvalRole(scored)).toEqual({ checked: 3 * scored.length, aboveThreshold: 0, verdictsChanged: 0 });
+  });
+});
+
+describe("the windmilling drag against the text of the report (review round 2, N4)", () => {
+  // RM E9G09, page 3: at 25 000 ft, from 2 percent of the available net thrust at 200 mph to 15 percent at 650.
+  // The International Standard Atmosphere at 25 000 ft, rounded: 238.6 K and 37 600 Pa.
+  const ambient = { temperature_K: 238.62, pressure_Pa: 37600 };
+
+  it("converts miles per hour with the exact definition of the mile", () => {
+    expect(milesPerHourToMetresPerSecond(650)).toBeCloseTo((650 * 1609.344) / 3600, 12);
+  });
+
+  it("takes the drag at the lowest tested speed and the available thrust at rated speed, at the same flight condition", () => {
+    const low = j47WindmillingDrag(ambient, J47_REPORT_TEXT.windmillingAirspeedLow_mph);
+    const high = j47WindmillingDrag(ambient, J47_REPORT_TEXT.windmillingAirspeedHigh_mph);
+    if (!low || !high) throw new Error("no running point");
+    for (const row of [low, high]) {
+      expect(row.dragPercent).toBeCloseTo((-100 * row.idleNetThrust_N) / row.ratedNetThrust_N, 12);
+      expect(row.ratedNetThrust_N).toBeGreaterThan(0);
+    }
+    expect(high.mach).toBeGreaterThan(0.9);
+    expect(high.mach).toBeLessThan(1);
+  });
+
+  it("gives a drag that grows with the airspeed, as the report's does", () => {
+    // Before the fix of N1 the drag fell between 400 and 650 mph, from 3.7 to 3.0 percent.
+    const drag = [200, 400, 500, 650].map((mph) => j47WindmillingDrag(ambient, mph)?.dragPercent ?? Number.NaN);
+    for (let i = 1; i < drag.length; i++) expect(drag[i], `${drag.join(", ")}`).toBeGreaterThan(drag[i - 1] ?? Number.NaN);
   });
 });

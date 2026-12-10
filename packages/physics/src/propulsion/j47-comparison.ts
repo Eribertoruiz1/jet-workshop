@@ -345,3 +345,79 @@ export function compareJ47AtExhaustTemperature(runs: readonly J47Run[], engine: 
   }
   return points;
 }
+
+/** How u_val bears on the verdicts of a set of compared points. */
+export interface UvalRole {
+  /** Point-quantity pairs looked at: the points with a model value, times three */
+  readonly checked: number;
+  /** Pairs where u_val is above the hit threshold, so that it could decide a hit */
+  readonly aboveThreshold: number;
+  /** Pairs whose hit differs from the plain threshold test: u_val decided them */
+  readonly verdictsChanged: number;
+}
+
+/**
+ * Checks, point by point and quantity by quantity, whether u_val is above the hit threshold and whether it
+ * changes a verdict. The study's sentence on the role of u_val is chosen from this, not from hit counts,
+ * which can agree while u_val is above the threshold somewhere (review of gate 2, round 2, N7).
+ */
+export function uvalRole(points: readonly ComparedPoint[]): UvalRole {
+  let checked = 0;
+  let aboveThreshold = 0;
+  let verdictsChanged = 0;
+  for (const point of points) {
+    if (!point.uVal || !point.hit || !point.withinFraction) continue;
+    for (const q of QUANTITIES) {
+      checked += 1;
+      if (point.uVal[q] > HIT_FRACTION[q] * Math.abs(point.measured[q])) aboveThreshold += 1;
+      if (point.hit[q] !== point.withinFraction[q]) verdictsChanged += 1;
+    }
+  }
+  return { checked, aboveThreshold, verdictsChanged };
+}
+
+/** The exhaust-gas temperature of the scored runs at one measured shaft speed. */
+export interface ExhaustAtSpeed {
+  readonly speed_rpm: number;
+  /** Scored runs at this speed with a model value */
+  readonly points: number;
+  readonly lowestAltitude_ft: number;
+  readonly highestAltitude_ft: number;
+  /** Measured exhaust-gas total temperature over those runs, K */
+  readonly measuredMin_K: number;
+  readonly measuredMax_K: number;
+  /** The model's turbine-outlet total temperature over the same runs, K */
+  readonly modelMin_K: number;
+  readonly modelMax_K: number;
+}
+
+/**
+ * How the exhaust temperature moves with the flight condition at a fixed shaft speed, measured and in
+ * the model: the scored runs grouped by their measured speed, keeping speeds with at least `minPoints`.
+ */
+export function exhaustTemperatureBySpeed(comparison: J47Comparison, minPoints = MIN_SCORED_POINTS): ExhaustAtSpeed[] {
+  const altitudeOf = new Map(comparison.regions.map((result) => [result.region.id, result.region.altitude_ft]));
+  const bySpeed = new Map<number, ComparedPoint[]>();
+  for (const point of comparison.points) {
+    if (!point.scored || point.modelExhaustTemperature_K === null) continue;
+    bySpeed.set(point.speed_rpm, [...(bySpeed.get(point.speed_rpm) ?? []), point]);
+  }
+  return [...bySpeed]
+    .filter(([, points]) => points.length >= minPoints)
+    .sort(([a], [b]) => a - b)
+    .map(([speed_rpm, points]) => {
+      const altitudes = points.map((point) => altitudeOf.get(point.regionId ?? "") ?? Number.NaN);
+      const measured = points.map((point) => point.measuredExhaustTemperature_K);
+      const model = points.map((point) => point.modelExhaustTemperature_K ?? Number.NaN);
+      return {
+        speed_rpm,
+        points: points.length,
+        lowestAltitude_ft: Math.min(...altitudes),
+        highestAltitude_ft: Math.max(...altitudes),
+        measuredMin_K: Math.min(...measured),
+        measuredMax_K: Math.max(...measured),
+        modelMin_K: Math.min(...model),
+        modelMax_K: Math.max(...model),
+      };
+    });
+}

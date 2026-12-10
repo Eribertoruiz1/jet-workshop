@@ -46,6 +46,11 @@ export function feetToMetres(feet: number): number {
   return feet * M_PER_FT;
 }
 
+/** Speed: statute miles per hour to metres per second. One mile is 5280 ft. */
+export function milesPerHourToMetresPerSecond(mph: number): number {
+  return (mph * 5280 * M_PER_FT) / 3600;
+}
+
 /** Length: inches to metres. */
 export function inchesToMetres(inches: number): number {
   return (inches * M_PER_FT) / 12;
