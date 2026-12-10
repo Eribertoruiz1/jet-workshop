@@ -1,0 +1,871 @@
+/* The flight page. Only the colour and type variables of styles.css are used; every rule here is flight-*. */
+
+body.flight-body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--text);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-text-size-adjust: 100%;
+}
+
+.flight-page {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 16px 24px;
+  overflow-x: hidden;
+}
+
+.flight-num,
+.flight-svg-num {
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+}
+
+.flight-svg-num {
+  fill: var(--ink-2);
+  font-size: 11px;
+}
+
+/* Top bar */
+.flight-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+  padding: 12px 0 10px;
+  border-bottom: 1px solid var(--grid);
+}
+
+.flight-bar h1 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+}
+
+.flight-bar-right {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  font-size: 13px;
+}
+
+.flight-bar-right a {
+  color: var(--ink);
+}
+
+.flight-lang {
+  display: inline-flex;
+  gap: 4px;
+  color: var(--ink-2);
+}
+
+.flight-page .flight-lang button {
+  font: inherit;
+  border: 0;
+  background: none;
+  padding: 2px 3px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.flight-page .flight-lang button[aria-pressed="true"] {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.flight-error {
+  border-left: 3px solid var(--stop);
+  padding: 4px 10px;
+  margin: 12px 0;
+}
+
+/* Shared controls */
+.flight-page button {
+  font-family: var(--text);
+  font-size: 14px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--grid);
+  border-radius: 2px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+
+.flight-page button:focus-visible,
+.flight-page input:focus-visible,
+.flight-lever:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.flight-page button.flight-primary {
+  background: var(--ink);
+  color: var(--surface);
+  border-color: var(--ink);
+  font-weight: 700;
+}
+
+.flight-note {
+  margin: 6px 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+/* 1 · Hangar */
+.flight-hangar {
+  max-width: 560px;
+  margin: 0 auto;
+}
+
+.flight-hangar h2,
+.flight-report h2 {
+  margin: 16px 0 8px;
+  font-size: 17px;
+}
+
+.flight-side {
+  display: block;
+  margin: 4px 0 8px;
+}
+
+.flight-wings {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.flight-page button.flight-wing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px 8px;
+  color: var(--ink-2);
+}
+
+.flight-page button.flight-wing[aria-pressed="true"] {
+  border: 2px solid var(--ink);
+  padding: 5px 3px 7px;
+  color: var(--ink);
+}
+
+.flight-wing svg {
+  display: block;
+}
+
+.flight-control {
+  display: grid;
+  gap: 4px;
+  padding: 9px 0;
+  border-top: 1px solid var(--grid);
+  font-size: 14px;
+}
+
+.flight-control span {
+  font-variant-numeric: tabular-nums;
+}
+
+.flight-control input[type="range"] {
+  width: 100%;
+  margin: 4px 0;
+  accent-color: var(--ink);
+  min-height: 28px;
+}
+
+.flight-readings {
+  border-top: 1px solid var(--grid);
+  border-bottom: 1px solid var(--grid);
+  padding: 6px 0;
+  margin-bottom: 6px;
+}
+
+.flight-readings p {
+  margin: 3px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.flight-hangar .flight-primary {
+  width: 100%;
+  margin-top: 10px;
+  padding: 13px;
+}
+
+/* 2 · Flight */
+.flight-flight {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+}
+
+.flight-scene {
+  position: relative;
+  width: 100%;
+  height: clamp(230px, 44vh, 560px);
+  border-top: 1px solid var(--grid);
+  border-bottom: 1px solid var(--grid);
+}
+
+.flight-scene canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.flight-readouts {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px 12px;
+}
+
+.flight-readouts div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.flight-readouts span {
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.flight-readouts strong {
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.flight-status {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.flight-status h3 {
+  display: inline;
+  margin: 0 6px 0 0;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.flight-status ul {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flight-status li {
+  display: inline;
+}
+
+.flight-status li + li::before {
+  content: " · ";
+}
+
+.flight-status li span {
+  color: var(--ink);
+}
+
+.flight-warnings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  min-height: 1.5em;
+  margin: 0;
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.flight-warn {
+  color: var(--warn);
+}
+
+.flight-stop {
+  color: var(--stop);
+}
+
+.flight-controls {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  grid-template-rows: 1fr auto;
+  gap: 8px;
+  height: 210px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.flight-lever,
+.flight-pitch {
+  position: relative;
+  border: 1px solid var(--ink-2);
+  background: var(--surface);
+  touch-action: none;
+  overflow: hidden;
+}
+
+.flight-lever {
+  grid-row: 1 / 3;
+  cursor: ns-resize;
+}
+
+.flight-lever-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--grid);
+  border-top: 2px solid var(--ink);
+}
+
+.flight-lever-label,
+.flight-lever-value,
+.flight-pitch-label,
+.flight-pitch-hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 12px;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.flight-lever-label,
+.flight-pitch-label {
+  top: 6px;
+  font-weight: 700;
+}
+
+.flight-lever-value {
+  bottom: 6px;
+}
+
+.flight-pitch {
+  cursor: ns-resize;
+}
+
+.flight-pitch-hint {
+  bottom: 8px;
+  color: var(--ink-2);
+  padding: 0 8px;
+}
+
+.flight-pitch-mark {
+  position: absolute;
+  left: 18%;
+  right: 18%;
+  height: 0;
+  border-top: 2px solid var(--ink);
+  pointer-events: none;
+}
+
+.flight-pitch::after {
+  content: "";
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: 50%;
+  border-top: 1px dashed var(--grid);
+  pointer-events: none;
+}
+
+.flight-page button.flight-pause {
+  grid-column: 2;
+  padding: 9px;
+}
+
+.flight-page button.flight-leave {
+  align-self: flex-start;
+}
+
+.flight-keys {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+/* 3 · Report */
+.flight-report {
+  max-width: 560px;
+  margin: 0 auto;
+}
+
+.flight-report-cause {
+  margin: 8px 0;
+  font-size: 15.5px;
+  line-height: 1.5;
+}
+
+.flight-figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 16px 0 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--grid);
+  border-bottom: 1px solid var(--grid);
+}
+
+.flight-figures dt {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.flight-figures dd {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.flight-report-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+@media (max-width: 560px) {
+  .flight-readouts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .flight-readouts strong {
+    font-size: 14px;
+    white-space: normal;
+  }
+}
+
+@media (min-width: 900px) {
+  .flight-scene {
+    height: clamp(320px, 56vh, 620px);
+  }
+  .flight-controls {
+    height: 170px;
+    grid-template-columns: 90px minmax(0, 1fr) 160px;
+    grid-template-rows: 1fr;
+  }
+  .flight-lever {
+    grid-row: 1;
+  }
+  .flight-page button.flight-pause {
+    grid-column: 3;
+  }
+}
+
+/* 4 · The 3D view (brief 008). Readouts sit on the picture: no panels, a thin dark edge so they read over sky and over ground. */
+.flight-page {
+  --hud-ink: #f2f4f5;
+  --hud-edge: rgba(21, 24, 28, 0.6);
+  --hud-sum: #6fb1ff;
+  --hud-warn: #e0a63c;
+  --hud-stop: #e5533f;
+}
+
+.flight-page:has(.flight-hangar-wide) {
+  max-width: 1500px;
+}
+
+.flight-page:has(.flight-flight3d) {
+  max-width: none;
+  height: 100dvh;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.flight-page:has(.flight-flight3d) .flight-bar {
+  padding: 10px 20px 8px;
+}
+
+/* Hangar: the aircraft on two thirds, the controls on the rest. */
+.flight-hangar-wide {
+  max-width: none;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+  gap: 0 28px;
+  align-items: start;
+  padding-top: 12px;
+}
+
+.flight-hangar-scene {
+  position: relative;
+  width: 100%;
+  height: clamp(320px, calc(100dvh - 190px), 860px);
+  margin: 0;
+  background: var(--grid);
+  cursor: grab;
+  touch-action: none;
+  overflow: hidden;
+}
+
+.flight-hangar-scene:active {
+  cursor: grabbing;
+}
+
+.flight-hangar-scene canvas,
+.flight-scene3d canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.flight-hangar-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-2);
+  cursor: default;
+}
+
+.flight-hangar-under {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  margin-top: 6px;
+}
+
+.flight-page .flight-hangar-under button {
+  padding: 7px 12px;
+}
+
+.flight-page .flight-hangar-under button[aria-pressed="true"] {
+  border: 2px solid var(--ink);
+  padding: 6px 11px;
+  font-weight: 700;
+}
+
+.flight-hangar-wide .flight-hangar-controls h2 {
+  margin-top: 0;
+}
+
+@media (max-width: 899px) {
+  .flight-hangar-wide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .flight-hangar-scene {
+    height: clamp(220px, 46dvh, 420px);
+  }
+}
+
+/* Flight: the scene fills the window under the bar. */
+.flight-flight3d {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.flight-scene3d {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  background: #8fa6bd;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.flight-scene3d[data-paused="1"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(21, 24, 28, 0.38);
+  pointer-events: none;
+}
+
+.flight-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--hud-ink);
+  font-family: var(--text);
+  font-size: 14px;
+  line-height: 1.3;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 3px var(--hud-edge);
+}
+
+.flight-hud-symbols {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.flight-hud-symbols path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.flight-hud-edge path {
+  stroke: var(--hud-edge);
+  stroke-width: 4.5;
+}
+
+.flight-hud-ink path {
+  stroke: var(--hud-ink);
+  stroke-width: 1.7;
+}
+
+.flight-hud-edge path.flight-hud-sum {
+  stroke-width: 6;
+}
+
+.flight-hud-ink path.flight-hud-sum {
+  stroke: var(--hud-sum);
+  stroke-width: 3;
+}
+
+.flight-hud-edge path.flight-hud-cone {
+  stroke-width: 2.6;
+}
+
+.flight-hud-ink path.flight-hud-cone {
+  stroke-width: 0.9;
+}
+
+.flight-hud-label {
+  fill: var(--hud-ink);
+  stroke: var(--hud-edge);
+  stroke-width: 3px;
+  paint-order: stroke fill;
+  font-family: var(--text);
+  font-size: 12.5px;
+}
+
+.flight-hud-label.flight-hud-sum {
+  fill: var(--hud-sum);
+}
+
+.flight-hud-corner {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.flight-hud-tl {
+  top: 18px;
+  left: 22px;
+}
+
+.flight-hud-tr {
+  top: 18px;
+  right: 22px;
+  align-items: flex-end;
+  text-align: right;
+}
+
+.flight-hud-bl {
+  bottom: 18px;
+  left: 22px;
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.flight-hud-br {
+  bottom: 18px;
+  right: 22px;
+  align-items: flex-end;
+  text-align: right;
+}
+
+.flight-hud-name {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.flight-hud-big {
+  font-size: 34px;
+  line-height: 1.05;
+  font-weight: 700;
+}
+
+.flight-hud-value {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.flight-hud-stack {
+  display: flex;
+  flex-direction: column;
+}
+
+.flight-hud-throttle {
+  position: relative;
+  width: 7px;
+  height: 120px;
+  border: 1px solid var(--hud-ink);
+  outline: 1px solid var(--hud-edge);
+}
+
+.flight-hud-throttle div {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--hud-ink);
+}
+
+.flight-hud-status {
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+
+.flight-hud-status li span:last-child {
+  font-weight: 700;
+}
+
+.flight-hud-warnings {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 18px;
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.flight-hud-warnings span[data-on="0"] {
+  display: none;
+}
+
+.flight-hud-warn {
+  color: var(--hud-warn);
+}
+
+.flight-hud-stop {
+  color: var(--hud-stop);
+}
+
+.flight-hud-switches {
+  position: absolute;
+  top: 50px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  z-index: 2;
+}
+
+.flight-page .flight-hud-switches button {
+  background: transparent;
+  border: 1px solid rgba(242, 244, 245, 0.55);
+  color: var(--hud-ink);
+  font-size: 12.5px;
+  padding: 5px 10px;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 3px var(--hud-edge);
+}
+
+.flight-page .flight-hud-switches button[aria-pressed="true"] {
+  border: 2px solid var(--hud-ink);
+  padding: 4px 9px;
+  font-weight: 700;
+}
+
+.flight-page .flight-hud-switches button:focus-visible {
+  outline: 2px solid var(--hud-ink);
+}
+
+.flight-hud-keys {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 3px 28px;
+  margin: 0;
+  color: var(--hud-ink);
+  font-size: 13px;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 3px var(--hud-edge);
+  pointer-events: none;
+}
+
+.flight-hud-keys div {
+  display: grid;
+  grid-template-columns: 7.5em auto;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.flight-hud-keys dt,
+.flight-hud-keys dd {
+  margin: 0;
+}
+
+.flight-hud-keys kbd {
+  display: inline-block;
+  min-width: 1.5em;
+  margin-right: 4px;
+  padding: 0 4px;
+  border: 1px solid rgba(242, 244, 245, 0.6);
+  font-family: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.flight-hud-pause {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 34em;
+  color: var(--hud-ink);
+  text-align: center;
+}
+
+.flight-hud-pause h2 {
+  margin: 0;
+  font-size: 26px;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 3px var(--hud-edge);
+}
+
+.flight-hud-pause p {
+  margin: 0;
+  font-size: 13px;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 3px var(--hud-edge);
+}
+
+.flight-hud-pause-buttons {
+  display: flex;
+  gap: 10px;
+}
+
+.flight-page .flight-hud-pause-buttons button {
+  min-width: 11em;
+}
+
+/* Photo mode (development only): one frame, edge to edge. */
+.flight-page.flight-photo {
+  position: fixed;
+  inset: 0;
+  max-width: none;
+  padding: 0;
+  display: flex;
+}

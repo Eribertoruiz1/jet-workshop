@@ -19,14 +19,17 @@ Un carril es una sesión, un worktree, una rama y un punto de control propio. Lo
 | C · Estudio de método | 004 | `lane/wave-drag-study`, `wave-drag-study` | `studies/001-wave-drag/**`; `docs/studies/001-wave-drag-method.md` | `docs/cp/004.md` |
 | D · Primer vuelo | 006 | `lane/first-flight`, `first-flight` | `packages/physics/src/flight/**`; `packages/physics/test/flight/**`; `apps/web/flight.html`; `apps/web/src/flight/**`; `apps/web/test/flight/**`; una sola vez, `apps/web/vite.config.ts`, para añadir la página de vuelo | `docs/cp/006.md` |
 | E · Motor | 007 | `lane/engine`, `engine` | `packages/physics/src/propulsion/**` salvo `contract.ts`; `packages/physics/test/propulsion/**`; `packages/physics/data/engines/**`; `studies/002-engine-cycle/**`; `docs/studies/002-engine-cycle.md`; en su compuerta 4, `apps/web/engine.html`, `apps/web/src/engine/**`, `apps/web/test/engine/**` y, una sola vez, `apps/web/vite.config.ts`, para añadir la página de motor | `docs/cp/007.md` |
+| F · Vuelo 3D | 008 | `lane/flight-3d`, `flight-3d` | Heredado del carril D, que está cerrado: `apps/web/flight.html`; `apps/web/src/flight/**`; `apps/web/test/flight/**`. Nuevo: `apps/web/public/flight/**`; `apps/web/scripts/flight-captures.mjs`; `docs/cp/img/008/**`. Solo para lo que nombra el brief 008: `apps/web/package.json`, `pnpm-lock.yaml`, el `package.json` de la raíz y `apps/web/vite.config.ts` | `docs/cp/008.md` |
 
 El brief 005 está reservado: puntuará las predicciones a ciegas del carril C y construirá el método elegido.
+
+Estado al 27 de noviembre de 2026: los carriles A, B, C y D están cerrados y fusionados (PR 8, 7, 10 y 12). Sus archivos ya no tienen una sesión dueña: solo los cambia un brief nuevo que los nombre, como hace el 008 con la página de vuelo. El carril E está en pausa en su compuerta 2.
 
 Reglas de carril:
 
 - Si necesitas cambiar un archivo que es de otro carril, detente y dilo. No lo cambies.
-- **Dependencias externas.** Solo el carril A añade paquetes de npm o cambia `pnpm-lock.yaml`. Si otro carril cree necesitar uno, se detiene y lo dice.
-- **Vuelo y motor viven dentro de `packages/physics`**, cada uno en su carpeta, y se importan por `@jet-workshop/physics/flight` y `@jet-workshop/physics/propulsion`. Los carriles D y E no tocan `packages/physics/src/index.ts`, `packages/physics/package.json` ni el resto de `packages/physics/src/`.
+- **Dependencias externas.** Un carril añade paquetes de npm o cambia `pnpm-lock.yaml` solo si su brief nombra esos paquetes. Hasta el 27 de noviembre de 2026 lo hacía solo el carril A, que está cerrado. Si un carril cree necesitar un paquete que su brief no nombra, se detiene y lo dice.
+- **Vuelo y motor viven dentro de `packages/physics`**, cada uno en su carpeta, y se importan por `@jet-workshop/physics/flight` y `@jet-workshop/physics/propulsion`. Los carriles D y E no tocan `packages/physics/src/index.ts`, `packages/physics/package.json` ni el resto de `packages/physics/src/`. El carril F no toca nada dentro de `packages/` (decisión 0007).
 - **El contrato entre motor y vuelo** es `packages/physics/src/propulsion/contract.ts`. Lo cambia solo el PM. Si a un carril le falta algo en él, se detiene y lo pide.
 - `CLAUDE.md`, este archivo, los briefs y las decisiones numeradas con cuatro cifras los cambia solo el PM con el OK del dueño.
 - Cada carril escribe solo su propio punto de control. El PM puede añadir una errata fechada al final de un punto de control cerrado.
@@ -61,9 +64,13 @@ Carril D. Lee CLAUDE.md y docs/PROCESS.md y ejecuta docs/briefs/006-first-flight
 Carril E. Lee CLAUDE.md y docs/PROCESS.md y ejecuta docs/briefs/007-engine-workshop.md.
 ```
 
+```
+Carril F. Lee CLAUDE.md, docs/PROCESS.md y docs/decisions/0007-flight-in-3d.md y ejecuta docs/briefs/008-flight-3d.md.
+```
+
 Dentro de su worktree, cada sesión crea su rama con el nombre de la tabla. Un worktree es un checkout nuevo: instala dependencias dentro (`corepack pnpm install --frozen-lockfile`) antes de correr pruebas. Los PDF de `.cache/` no viajan con el worktree: cópialos o descárgalos de nuevo.
 
-Modelo por defecto: Opus 5.5 con `/effort high`. El carril E corre con Fable 5.2 y `/effort high` (decisión 0006). Los subagentes se usan solo donde el brief lo dice.
+Modelo por defecto: Opus 5.5 con `/effort high`. El carril E corre con Fable 5.2 y `/effort high` (decisión 0006), y el carril F también (decisión 0007). Los subagentes se usan solo donde el brief lo dice.
 
 ## Compuertas
 
