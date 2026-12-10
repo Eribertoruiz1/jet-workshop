@@ -571,6 +571,25 @@ describe("no exception ever leaves the engine (PM's condition of 21 November)", 
     expect(again.output.thrust_N).toBeGreaterThan(0);
   });
 
+  it("runs in air from 200 to 210 K, which it accepts, without a gas-model-range failure (review round 2, N2)", () => {
+    // Before, the 300 K floor on the turbine inlet let the turbine outlet fall so low that the sonic state
+    // of the nozzle left the gas model, at middle throttle and Mach 0.9, for these designs.
+    for (const pressureRatio of [8, 12]) {
+      const hot = build({ pressureRatio, turbineInletTemperature_K: 1100 });
+      for (const temperature_K of [200, 203, 206, 209]) {
+        for (const mach of [0, 0.5, 0.9]) {
+          for (let i = 0; i <= 20; i++) {
+            const condition: FlightCondition = { ambient: { pressure_Pa: 20000, temperature_K }, mach };
+            const out = hot.step(hot.initialState(), { throttle: i / 20, afterburner: false }, condition, DT).output;
+            expect(out.failure?.limitId, `ratio ${pressureRatio}, ${temperature_K} K, Mach ${mach}, throttle ${i / 20}`).not.toBe(
+              GAS_MODEL_RANGE_LIMIT_ID,
+            );
+          }
+        }
+      }
+    }
+  });
+
   it("keeps the accumulated overheat finite however long the step", () => {
     const basis = designBasis();
     const hot = build({ turbineInletTemperature_K: basis.turbineLimit.limit_K + 60 });
@@ -609,10 +628,52 @@ describe("closing the throttle at flight speed", () => {
     expect(idle.limits[0]?.fraction).toBeLessThan(0.5);
   });
 
-  it("does not light the afterburner of a windmilling engine", () => {
+  it("never loses thrust as the throttle opens (review round 2, N1)", () => {
+    // At 10 km and Mach 0.8, and at two other flight conditions where the engine windmills at idle,
+    // one hundredth more throttle never gives less net thrust, dry or with the afterburner asked for.
+    const conditions: readonly FlightCondition[] = [
+      CRUISE,
+      { ambient: { pressure_Pa: 37600, temperature_K: 234.7 }, mach: 0.6 },
+      { ambient: { pressure_Pa: 54000, temperature_K: 255.7 }, mach: 0.9 },
+    ];
+    for (const condition of conditions) {
+      for (const afterburner of [false, true]) {
+        const at = (throttle: number) => engine.step(engine.initialState(), { throttle, afterburner }, condition, DT).output.thrust_N;
+        let previous = at(0);
+        for (let i = 1; i <= 100; i++) {
+          const thrust = at(i / 100);
+          expect(thrust, `${JSON.stringify(condition)} afterburner ${afterburner} throttle ${i / 100}`).toBeGreaterThanOrEqual(
+            previous - 1e-6 * Math.abs(full),
+          );
+          previous = thrust;
+        }
+      }
+    }
+  });
+
+  it("lights the afterburner the same on both sides of the windmilling edge (review round 2, N5)", () => {
+    // With the afterburner asked for, over the lower 60 percent of the throttle, one hundredth of throttle
+    // never moves the thrust by more than 1.5 percent of the full afterburning thrust, and the afterburner is
+    // either lit all the way or not at all.
+    const wet = (throttle: number) => engine.step(engine.initialState(), { throttle, afterburner: true }, CRUISE, DT).output;
+    const fullWet = wet(1).thrust_N;
+    let previous = wet(0);
+    for (let i = 1; i <= 60; i++) {
+      const out = wet(i / 100);
+      expect(Math.abs(out.thrust_N - previous.thrust_N), `throttle ${i / 100}`).toBeLessThan(0.015 * fullWet);
+      expect(out.afterburnerLit, `throttle ${i / 100}`).toBe(previous.afterburnerLit);
+      previous = out;
+    }
+  });
+
+  it("lights the afterburner of a windmilling engine as of the same engine just above the edge (review round 2, N5)", () => {
+    // Windmilling, the engine runs at a balanced point with the burner at its lowest, so the afterburner
+    // burns there as it does anywhere else. Before the fix of N1 and N5 it stayed out, and lit with a jump
+    // of 1.5 kN as soon as the throttle passed the windmilling speed.
     const asked = engine.step(engine.initialState(), { throttle: 0, afterburner: true }, CRUISE, DT).output;
-    expect(asked.afterburnerLit).toBe(false);
-    expect(asked.thrust_N).toBe(thrustAt(0).thrust_N);
+    expect(asked.afterburnerLit).toBe(true);
+    expect(asked.thrust_N).toBeGreaterThan(thrustAt(0).thrust_N);
+    expect(asked.fuelFlow_kg_s).toBeGreaterThan(thrustAt(0).fuelFlow_kg_s);
   });
 });
 

@@ -188,6 +188,7 @@ export function createEngineStepper(definition: EngineDefinition): {
       inletTotalTemperature_K: inlet.totalTemperature_K,
       flightSpeed_m_s: inlet.speed_m_s,
       speedFraction: speedFractionOfFull * definition.fullSpeedFraction,
+      maxSpeedFraction: definition.fullSpeedFraction,
     });
     // No running point: the engine gives no thrust and burns no fuel here. It is not a failure. Nothing
     // burns, so the gas reaches the turbine at about the temperature of the air entering the engine.
@@ -198,9 +199,10 @@ export function createEngineStepper(definition: EngineDefinition): {
     const newOverheat = overheatAfter(overheat, T4, turbineLimit, dt_s);
     if (turbineHasFailed(newOverheat, T4, turbineLimit)) return stopped(TURBINE_FAILURE, newOverheat, T4);
 
-    // A windmilling engine does not light its afterburner.
+    // A windmilling engine runs at a balanced point with the burner at its lowest, and lights its afterburner
+    // there as anywhere else. Only the estimate with the two flows out of balance does not light it.
     const lit =
-      definition.afterburner !== null && command?.afterburner === true && !point.windmilling
+      definition.afterburner !== null && command?.afterburner === true && point.balanced
         ? afterburning(hardware, definition.afterburner, point, condition.ambient.pressure_Pa, inlet.speed_m_s)
         : null;
     const thrust = lit ? lit.netThrust_N : point.netThrust_N;

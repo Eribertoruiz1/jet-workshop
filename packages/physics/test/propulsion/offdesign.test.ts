@@ -271,23 +271,61 @@ describe("engine with losses, on the combustion gas", () => {
     expect(below.netThrust_N).toBeCloseTo(above.netThrust_N, 0);
     expect(below.gasFlow_kg_s / above.gasFlow_kg_s).toBeCloseTo(1, 5);
     expect(below.fuelFlow_kg_s).toBeCloseTo(above.fuelFlow_kg_s, 6);
-    // Windmilling: the nozzle could pass more than the turbine lets through.
+    // Windmilling: asked for 0.2, the engine turns faster, with the burner at its lowest and the flows in balance.
     const slow = at(0.2);
-    expect(slow.nozzle.massFlux_kg_s_m2 * hw.nozzleArea_m2).toBeGreaterThan(slow.gasFlow_kg_s);
+    expect(slow.speedFraction).toBeGreaterThan(0.2);
+    expect(slow.balanced).toBe(true);
     expect(slow.fuelAirRatio).toBeGreaterThan(0);
     expect(slow.fuelAirRatio).toBeLessThan(0.002);
   });
 
-  it("with a choked nozzle while windmilling, counts the exit pressure on the area the jet fills", () => {
-    // Total pressure three times ambient: the nozzle is choked even with the burner at its lowest.
+  it("windmilling, runs as fast as ram pressure turns it with the burner at its lowest, both flows in balance (review round 2, N1)", () => {
+    // Mach 0.8 at 10 km. Asked for 0.2 of its speed, the engine cannot turn that slowly: with the burner at its
+    // lowest the nozzle would still pass more than the turbine. It runs instead at the speed at which the two
+    // flows balance with the burner at its lowest, whatever speed below that is asked for.
+    const ram = { ...offDesign, ambientPressure_Pa: 26500, inletTotalPressure_Pa: 26500 * 1.524, inletTotalTemperature_K: 251.8, flightSpeed_m_s: 240 };
+    const slow = run(hw, { ...ram, speedFraction: 0.2 });
+    const slower = run(hw, { ...ram, speedFraction: 0.1 });
+    expect(slow.windmilling).toBe(true);
+    expect(slow.speedFraction).toBeGreaterThan(0.2);
+    expect((slow.nozzle.massFlux_kg_s_m2 * hw.nozzleArea_m2) / slow.gasFlow_kg_s).toBeCloseTo(1, 6);
+    // The burner at its lowest: 1 K above the compressor outlet.
+    expect(slow.turbineInletTemperature_K - slow.compressorOutletTemperature_K).toBeCloseTo(1, 6);
+    // Asked for less, it is the same engine at the same speed.
+    expect(slower.speedFraction).toBeCloseTo(slow.speedFraction, 8);
+    expect(slower.netThrust_N).toBeCloseTo(slow.netThrust_N, 4);
+    expect(slower.fuelFlow_kg_s).toBeCloseTo(slow.fuelFlow_kg_s, 10);
+    // Asked for exactly that speed, it runs there without windmilling, and it is the same engine.
+    const edge = run(hw, { ...ram, speedFraction: slow.speedFraction * (1 + 1e-9) });
+    expect(edge.windmilling).toBe(false);
+    expect(edge.netThrust_N).toBeCloseTo(slow.netThrust_N, 1);
+  });
+
+  it("finds a running point with the turbine inlet below 300 K when cold air balances there (review round 2, N3)", () => {
+    // 225 K at the inlet, ram ratio 1.2, 0.3 of the speed: the two flows balance a little below 300 K at the
+    // turbine inlet, above the compressor outlet. That is a running point, not a windmilling engine.
+    const cold = { ambientPressure_Pa: 20000, inletTotalPressure_Pa: 24000, inletTotalTemperature_K: 225, flightSpeed_m_s: 200, speedFraction: 0.3 };
+    const p = run(hw, cold);
+    expect(p.windmilling).toBe(false);
+    expect(p.turbineInletTemperature_K).toBeLessThan(300);
+    expect(p.turbineInletTemperature_K).toBeGreaterThan(p.compressorOutletTemperature_K + 1);
+    expect((p.nozzle.massFlux_kg_s_m2 * hw.nozzleArea_m2) / p.gasFlow_kg_s).toBeCloseTo(1, 8);
+  });
+
+  it("out of balance even at its fastest, with a choked nozzle, counts the exit pressure on the area the jet fills", () => {
+    // Total pressure three times ambient: the nozzle is choked even with the burner at its lowest. With the
+    // fastest speed set to the one asked for, the engine cannot speed up to balance its flows: this is the
+    // estimate out of balance, which the engine never lights an afterburner on.
     const p = run(hw, {
       ambientPressure_Pa: 20000,
       inletTotalPressure_Pa: 60000,
       inletTotalTemperature_K: 330,
       flightSpeed_m_s: 420,
       speedFraction: 0.2,
+      maxSpeedFraction: 0.2,
     });
-    expect(p.windmilling).toBe(true);
+    expect(p.balanced).toBe(false);
+    expect(p.speedFraction).toBe(0.2);
     expect(p.nozzle.choked).toBe(true);
     // Jet: momentum plus the exit pressure above ambient on the area this flow needs, W / (rho V), times 0.98.
     const jetArea = p.gasFlow_kg_s / p.nozzle.massFlux_kg_s_m2;

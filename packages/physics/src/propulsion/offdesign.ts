@@ -16,7 +16,7 @@
  */
 
 import { convergentNozzle, expandForWork, jetThrust, solveReferencePoint, type CyclePoint, type NozzleFlow } from "./cycle.ts";
-import { temperatureFromEnthalpy, type GasModel } from "./gas.ts";
+import { gamma, temperatureFromEnthalpy, type GasModel } from "./gas.ts";
 
 /** What does not depend on the size of an engine: the gas, the fuel and how lossy each component is. */
 export interface Technology {
@@ -148,12 +148,20 @@ export interface OperatingConditions {
   readonly inletTotalPressure_Pa: number;
   /** Flight speed, m/s. Only the ram drag depends on it. */
   readonly flightSpeed_m_s: number;
-  /** Shaft speed as a fraction of the speed at the reference point */
+  /** Shaft speed asked for, as a fraction of the speed at the reference point */
   readonly speedFraction: number;
+  /**
+   * Fastest the ram pressure may turn a windmilling engine, as a fraction of the speed at the
+   * reference point: the speed at full throttle. Default: the larger of 1 and `speedFraction`.
+   */
+  readonly maxSpeedFraction?: number;
 }
 
 export interface OperatingPoint {
+  /** Shaft speed the engine runs at. Above the speed asked for when it windmills. */
   readonly speedFraction: number;
+  /** Shaft speed asked for */
+  readonly requestedSpeedFraction: number;
   readonly airflow_kg_s: number;
   readonly fuelAirRatio: number;
   readonly fuelFlow_kg_s: number;
@@ -174,10 +182,15 @@ export interface OperatingPoint {
   readonly grossThrust_N: number;
   readonly netThrust_N: number;
   /**
-   * True when ram pressure alone turns the engine at this speed. The burner is at
-   * its lowest and the two flow areas are not in balance: see `solveOperatingPoint`.
+   * True when ram pressure turns the engine faster than asked: with the burner at its lowest the
+   * nozzle would pass more than the turbine at the speed asked for. See `solveOperatingPoint`.
    */
   readonly windmilling: boolean;
+  /**
+   * False only when even at `maxSpeedFraction` the burner at its lowest does not balance the two flow
+   * areas. The point is then an estimate with the flows out of balance; see `solveOperatingPoint`.
+   */
+  readonly balanced: boolean;
   /** Evaluations of the cycle the matching took */
   readonly evaluations: number;
 }
@@ -189,14 +202,36 @@ export type OperatingResult =
 
 /** The matching never looks for a turbine inlet temperature above this, K. Lean combustion ends near it. */
 const MAX_TURBINE_INLET_K = 2200;
+/** The least the burner can burn: it heats the air this much above the compressor outlet, K. */
+const MIN_BURNER_TEMPERATURE_RISE_K = 1;
 /**
- * Nor below this, K, or 1 K above the compressor outlet if that is higher. Colder
- * gas has a sonic state under the 200 K at which the gas model starts, once the
- * turbine has taken its work. It also stands for the least the burner can burn.
+ * Margin above the lowest total temperature whose sonic state is inside the gas model, K. That lowest
+ * value is computed for air; the margin covers the little fuel the burner adds at its lowest, and the
+ * Newton steps of the sonic state, which start below the answer.
  */
-const MIN_TURBINE_INLET_K = 300;
+const NOZZLE_TEMPERATURE_MARGIN_K = 2;
 const MAX_EVALUATIONS = 80;
+const MAX_SPEED_EVALUATIONS = 80;
 const NO_RUNNING_POINT: OperatingResult = { ok: false, reason: "no-running-point" };
+
+/** Lowest total temperature, per gas, at which a nozzle's sonic state stays inside the gas model, K. */
+const lowestNozzleTotalByGas = new WeakMap<GasModel, number>();
+
+/**
+ * The lowest total temperature the gas may have at the turbine outlet: the one whose sonic state is at
+ * the lowest temperature of the gas model, plus a margin. Below it the nozzle cannot be computed. It is a
+ * limit of the gas model, not of the engine, and it binds only in very cold air near windmilling.
+ */
+export function lowestNozzleTotalTemperature(gas: GasModel): number {
+  const cached = lowestNozzleTotalByGas.get(gas);
+  if (cached !== undefined) return cached;
+  const Tmin = gas.minTemperature_K;
+  // Energy: h(Tt) = h(T*) + V*^2 / 2, with V*^2 = gamma R T* and T* the lowest temperature of the gas model.
+  const total = gas.enthalpy(Tmin, 0) + 0.5 * gamma(gas, Tmin, 0) * gas.gasConstant(0) * Tmin;
+  const value = temperatureFromEnthalpy(gas, total, 0, 1.2 * Tmin) + NOZZLE_TEMPERATURE_MARGIN_K;
+  lowestNozzleTotalByGas.set(gas, value);
+  return value;
+}
 
 /**
  * Finds the running point of an engine at a shaft speed.
@@ -206,14 +241,21 @@ const NO_RUNNING_POINT: OperatingResult = { ok: false, reason: "no-running-point
  * turbine outlet state, and each of the two areas a gas flow. The running point
  * is the temperature at which the two flows are equal.
  *
+ * The lowest temperature tried is the larger of two: the burner at its lowest,
+ * 1 K above the compressor outlet, and the temperature that keeps the turbine
+ * outlet at `lowestNozzleTotalTemperature`, the edge of the gas model.
+ *
  * Windmilling. At flight speed and low shaft speed the exhaust nozzle would pass
- * more than the turbine does even at the lowest turbine inlet temperature: ram
- * pressure alone would turn the engine faster than asked. No temperature balances
- * the two areas there. ESTIMATED: the engine is then taken at that lowest
- * temperature, with the gas flow the turbine passes, and the jet as that flow
- * expanded through the nozzle. It joins the balanced solution without a jump, and
- * it is not a model of a windmilling engine: the report measured its drag (NACA
- * RM E9G09, figures 8 and 9) and those data are not used yet.
+ * more than the turbine does even at that lowest temperature: ram pressure turns
+ * the engine faster than asked. ESTIMATED: the engine then runs at the speed at
+ * which the burner at its lowest balances the two flow areas, whatever speed
+ * below it is asked for. Thrust and fuel stay those of that point until the
+ * throttle asks for more. If even at `maxSpeedFraction` the two flows do not
+ * balance, the engine is taken at that speed and that lowest temperature, with
+ * the gas flow the turbine passes and the jet as that flow expanded through the
+ * nozzle (`balanced` is then false). Neither is a model of an engine windmilling
+ * with its fuel off: the report measured that drag (NACA RM E9G09, page 3 and
+ * figures 8 and 9), and the study compares the two in its section 7.
  */
 export function solveOperatingPoint(
   hardware: EngineHardware,
@@ -225,24 +267,48 @@ export function solveOperatingPoint(
   const T1 = conditions.inletTotalTemperature_K;
   const P1 = conditions.inletTotalPressure_Pa;
   const ambient = conditions.ambientPressure_Pa;
-  const n = conditions.speedFraction;
-  if (!(n > 0) || !(T1 >= gas.minTemperature_K) || !(T1 < MAX_TURBINE_INLET_K) || !(P1 > 0) || !(ambient > 0)) {
+  const requested = conditions.speedFraction;
+  if (!(requested > 0) || !(T1 >= gas.minTemperature_K) || !(T1 < MAX_TURBINE_INLET_K) || !(P1 > 0) || !(ambient > 0)) {
     return NO_RUNNING_POINT;
   }
-
-  // Compressor: work from the speed, pressure ratio from the work and the polytropic efficiency.
-  const work = hardware.compressorWorkAtFullSpeed_J_kg * n * n;
-  const T3 = temperatureFromEnthalpy(gas, gas.enthalpy(T1, 0) + work, 0, T1 + work / gas.cp(T1, 0));
-  const pressureRatio = Math.exp(
-    (tech.compressorPolytropicEfficiency * (gas.entropyFunction(T3, 0) - gas.entropyFunction(T1, 0))) / gas.gasConstant(0),
-  );
-  const P3 = P1 * pressureRatio;
+  const ceilingAsked = conditions.maxSpeedFraction;
+  const ceiling = Math.max(requested, ceilingAsked !== undefined && Number.isFinite(ceilingAsked) ? ceilingAsked : 1);
   const heatRelease = tech.burnerEfficiency * tech.fuelHeatingValue_J_kg;
   const turbineEfficiency = { kind: "polytropic", value: tech.turbinePolytropicEfficiency } as const;
-
-  const low = Math.max(T3 + 1, MIN_TURBINE_INLET_K);
+  const lowestTurbineOutlet = lowestNozzleTotalTemperature(gas);
   const high = Math.min(MAX_TURBINE_INLET_K, gas.maxTemperature_K);
-  if (!(low < high)) return NO_RUNNING_POINT;
+
+  // Compressor state at the speed of the last call to `setSpeed`.
+  let n = requested;
+  let work = 0;
+  let T3 = 0;
+  let pressureRatio = 0;
+  let P3 = 0;
+  let low = 0;
+
+  /** Compressor at speed `speed`: work from the speed, pressure ratio from the work and the polytropic efficiency. */
+  const setSpeed = (speed: number): void => {
+    n = speed;
+    work = hardware.compressorWorkAtFullSpeed_J_kg * n * n;
+    T3 = temperatureFromEnthalpy(gas, gas.enthalpy(T1, 0) + work, 0, T1 + work / gas.cp(T1, 0));
+    pressureRatio = Math.exp(
+      (tech.compressorPolytropicEfficiency * (gas.entropyFunction(T3, 0) - gas.entropyFunction(T1, 0))) / gas.gasConstant(0),
+    );
+    P3 = P1 * pressureRatio;
+    // The burner at its lowest, unless the turbine outlet would then be colder than the gas model reaches.
+    let T4 = T3 + MIN_BURNER_TEMPERATURE_RISE_K;
+    let fuel = Math.max(0, gas.fuelAirRatioIncrement(T3, 0, T4, heatRelease));
+    const outletEnthalpy = (f: number): number => gas.enthalpy(lowestTurbineOutlet, f) + work / (tech.mechanicalEfficiency * (1 + f));
+    if (gas.enthalpy(T4, fuel) < outletEnthalpy(fuel)) {
+      // Fixed point on the fuel, which moves the answer by a fraction of a kelvin.
+      for (let i = 0; i < 4; i++) {
+        T4 = temperatureFromEnthalpy(gas, outletEnthalpy(fuel), fuel, T4);
+        fuel = Math.max(0, gas.fuelAirRatioIncrement(T3, 0, T4, heatRelease));
+      }
+      T4 = Math.max(T4, temperatureFromEnthalpy(gas, outletEnthalpy(fuel), fuel, T4));
+    }
+    low = T4;
+  };
 
   // State of the last trial, filled by `residual`.
   let f = 0;
@@ -277,6 +343,9 @@ export function solveOperatingPoint(
     return (nozzle.massFlux_kg_s_m2 * hardware.nozzleArea_m2 - gasFlow) / gasFlow;
   };
 
+  setSpeed(requested);
+  if (!(low < high)) return NO_RUNNING_POINT;
+
   // Bracket the root, starting next to the value the two choked throats would give.
   const clamp = (T: number): number => Math.min(high, Math.max(low, T));
   const guess = clamp(hardware.referenceTurbineInletTemperature_K * n * n);
@@ -307,46 +376,94 @@ export function solveOperatingPoint(
   const windmilling = fa > 0 && a === low;
   if (!windmilling && !(fa <= 0 && fb >= 0)) return NO_RUNNING_POINT;
 
-  // Illinois variant of the false-position method: it keeps the bracket and converges fast.
-  let T4 = windmilling ? low : b;
-  let fT = windmilling ? residual(low) : fb;
-  let side = 0;
-  while (!windmilling && evaluations < MAX_EVALUATIONS) {
-    if (b - a <= relativeTolerance * b) break;
-    let next = fb === fa ? 0.5 * (a + b) : b - (fb * (b - a)) / (fb - fa);
-    if (!(next > a && next < b)) next = 0.5 * (a + b);
-    T4 = next;
-    fT = residual(T4);
-    if (fT === 0) break;
-    if (fT < 0) {
-      a = T4;
-      fa = fT;
-      if (side === -1) fb *= 0.5;
-      side = -1;
+  let T4 = b;
+  let balanced = true;
+  if (windmilling) {
+    // Find the speed at which the burner at its lowest balances the two areas. Between the speed asked
+    // for and the ceiling the residual at the lowest temperature goes from positive to not positive.
+    const atLowest = (speed: number): number => {
+      setSpeed(speed);
+      return low < high ? residual(low) : -1;
+    };
+    let slow = requested;
+    let gSlow = fa;
+    let fast = ceiling;
+    let gFast = ceiling > requested ? atLowest(ceiling) : gSlow;
+    if (gFast > 0) {
+      // Not even at the ceiling: the estimate with the flows out of balance, at the ceiling.
+      balanced = false;
+      setSpeed(ceiling);
+      T4 = low;
     } else {
-      b = T4;
-      fb = fT;
-      if (side === 1) fa *= 0.5;
-      side = 1;
+      // Illinois variant of the false-position method, on the speed.
+      let side = 0;
+      let speed = fast;
+      let g = gFast;
+      let speedEvaluations = 0;
+      while (fast - slow > relativeTolerance * fast && speedEvaluations < MAX_SPEED_EVALUATIONS) {
+        let next = gFast === gSlow ? 0.5 * (slow + fast) : fast - (gFast * (fast - slow)) / (gFast - gSlow);
+        if (!(next > slow && next < fast)) next = 0.5 * (slow + fast);
+        speed = next;
+        g = atLowest(speed);
+        speedEvaluations += 1;
+        if (g === 0) break;
+        if (g > 0) {
+          slow = speed;
+          gSlow = g;
+          if (side === -1) gFast *= 0.5;
+          side = -1;
+        } else {
+          fast = speed;
+          gFast = g;
+          if (side === 1) gSlow *= 0.5;
+          side = 1;
+        }
+      }
+      // The engine runs where the flows balance: on the fast side of the root, or at the root itself.
+      setSpeed(g === 0 ? speed : fast);
+      T4 = low;
     }
+  } else {
+    // Illinois variant of the false-position method: it keeps the bracket and converges fast.
+    let fT = fb;
+    let side = 0;
+    while (evaluations < MAX_EVALUATIONS) {
+      if (b - a <= relativeTolerance * b) break;
+      let next = fb === fa ? 0.5 * (a + b) : b - (fb * (b - a)) / (fb - fa);
+      if (!(next > a && next < b)) next = 0.5 * (a + b);
+      T4 = next;
+      fT = residual(T4);
+      if (fT === 0) break;
+      if (fT < 0) {
+        a = T4;
+        fa = fT;
+        if (side === -1) fb *= 0.5;
+        side = -1;
+      } else {
+        b = T4;
+        fb = fT;
+        if (side === 1) fa *= 0.5;
+        side = 1;
+      }
+    }
+    // Leave the state of the trial closest to the root: the one with the smaller residual.
+    if (Math.abs(fa) < Math.abs(fT) || Math.abs(fb) < Math.abs(fT)) T4 = Math.abs(fa) < Math.abs(fb) ? a : b;
   }
-  // Leave the state of the trial closest to the root: the one with the smaller residual.
-  if (!windmilling && (Math.abs(fa) < Math.abs(fT) || Math.abs(fb) < Math.abs(fT))) {
-    T4 = Math.abs(fa) < Math.abs(fb) ? a : b;
-    fT = residual(T4);
-  }
+  // Leave the state of the chosen trial in the variables `residual` fills.
+  residual(T4);
   // The compiler cannot see that `residual` assigns it.
   const exit = nozzle as NozzleFlow | null;
   if (exit === null) return NO_RUNNING_POINT;
 
   const airflow = gasFlow / (1 + f);
-  // In balance the jet fills the nozzle. Windmilling, it is the area this smaller flow needs.
-  const jetArea = windmilling ? gasFlow / exit.massFlux_kg_s_m2 : hardware.nozzleArea_m2;
+  // In balance the jet fills the nozzle. Out of balance, it is the area this smaller flow needs.
+  const jetArea = balanced ? hardware.nozzleArea_m2 : gasFlow / exit.massFlux_kg_s_m2;
   const gross = jetThrust(tech.nozzleThrustCoefficient, gasFlow, exit, jetArea, ambient);
   return {
     ok: true,
     point: {
       speedFraction: n,
+      requestedSpeedFraction: requested,
       airflow_kg_s: airflow,
       fuelAirRatio: f,
       fuelFlow_kg_s: airflow * f,
@@ -364,7 +481,8 @@ export function solveOperatingPoint(
       nozzle: exit,
       grossThrust_N: gross,
       netThrust_N: gross - airflow * conditions.flightSpeed_m_s,
-      windmilling,
+      windmilling: windmilling && n > requested,
+      balanced,
       evaluations,
     },
   };
