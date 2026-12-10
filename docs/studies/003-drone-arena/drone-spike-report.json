@@ -1,0 +1,17 @@
+{
+  "url": "http://localhost:4179/drone.html",
+  "webgl2": true,
+  "renderer": "ANGLE (Mesa, Vulkan 1.4.335 (llvmpipe (LLVM 20.1.2 256 bits) (0x00000000)), llvmpipe)",
+  "wall_s": 7.021,
+  "stepsBefore": 99,
+  "stepsAfter": 937,
+  "modelSeconds": 6.983333333333333,
+  "hudFlying": "speed        19 km/h\nheight     15.1 m\nbattery      99 %\npower        31 W\nthrust     1.28 x weight\nrotor      6858 rpm (inside the propeller's measured run)\n\ndesign    165 g · hover 13.7 min · thrust 2.86 x weight · all estimated\n",
+  "hudAfter": "speed        12 km/h\nheight     15.1 m\nbattery      99 %\npower        23 W\nthrust     1.00 x weight\nrotor      6040 rpm (inside the propeller's measured run)\n\ndesign    165 g · hover 13.7 min · thrust 2.86 x weight · all estimated\n",
+  "console": [
+    "warning: [.WebGL-0x2afc0034a600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+    "warning: [.WebGL-0x2afc0034a600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+    "warning: [.WebGL-0x2afc0034a600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+    "warning: [.WebGL-0x2afc0034a600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
+  ]
+}
